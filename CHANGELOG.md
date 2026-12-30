@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0 - 2026-12-30
+
+- Linux edition for the MSI Creator Z16: the same dashboard, with a sensor list, fan curves, GPU tuning
+  and profiles, plus laptop controls
+- The Linux helper is now a root-owned service instead of a script started through sudo
+- The page only redraws what is on screen
+
 ## 2.2.0 - 2026-12-30
 
 - Graphics card tuning: core and memory clock offsets with a built-in stability test

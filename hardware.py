@@ -18,11 +18,14 @@ class Helper:
         self.lock = threading.Lock()
         self.pipe = None
 
+    def connect(self):
+        return open(PIPE, "r+b", buffering=0)
+
     def call(self, **msg):
         with self.lock:
             try:
                 if self.pipe is None:
-                    self.pipe = open(PIPE, "r+b", buffering=0)
+                    self.pipe = self.connect()
                 self.pipe.write(json.dumps(msg).encode() + b"\n")
                 parts = []
                 while not parts or not parts[-1].endswith(b"\n"):

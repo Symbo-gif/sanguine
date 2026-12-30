@@ -274,7 +274,37 @@ const NIC = [
   ["*FlowControl", "Flow control", "Off can help when one device slows the rest."],
   ["*WakeOnMagicPacket", "Wake on LAN", "Lets another device wake this PC."],
 ];
+const LINUX = () => last.os === "linux";
+function linuxGroups(s) {
+  const hw = s.hw, c = s.controls, has = i => c[i.id] != null;
+  return [
+    ["Cooling", [
+      { id: "fan_max", label: "Cooler Boost", hint: "Every fan flat out, faster than 100% below. Loud.", type: "switch" },
+      { id: "fan_mode", label: "Automatic fan style", hint: "Used by fans set to Auto. Choosing one puts both fans on Auto.", type: "seg", opts: [["auto", "Normal"], ["silent", "Silent"]] },
+      ...hw.fans.map(f => ({ id: "fan:" + f.id, label: f.name, type: "fan", min: 30, max: 100, step: 5 }))]],
+    ["Graphics card", [
+      { id: "gpu_clock", label: "GPU clock cap", hint: "Lower is cooler, quieter and slower.", type: "range", min: 600, max: hw.gpu.clock_max || 2100, step: 15, unit: " MHz", none: "No cap" },
+      ...(hw.igpu ? [{ id: "igpu_max", label: "Intel graphics cap", hint: "Draws the desktop. Lower saves a little heat.", type: "range", min: hw.igpu[0], max: hw.igpu[1], step: 50, unit: " MHz" }] : [])]],
+    ["Processor", [
+      { id: "profile", label: "System power profile", hint: "The same setting as Pop!_OS. It can change the ones below.", type: "seg", opts: [["battery", "Battery"], ["balanced", "Balanced"], ["performance", "Performance"]] },
+      { id: "turbo", label: "CPU turbo", hint: "Off holds the CPU at its base clock. Much cooler, slower.", type: "switch" },
+      { id: "cpu_watts", label: "CPU power limit", hint: "Lower is cooler and slower. Normal is 45 W.", type: "range", min: 15, max: 45, step: 1, unit: " W" },
+      { id: "cpu_cap", label: "CPU speed cap", hint: "Highest share of full speed.", type: "range", min: 40, max: 100, step: 5, unit: "%" },
+      { id: "epp", label: "CPU eagerness", hint: "How quickly it speeds up.", type: "seg", opts: [["power", "Lowest"], ["balance_power", "Low"], ["balance_performance", "Normal"], ["performance", "High"]] }]],
+    ["Laptop", [
+      { id: "shift_mode", label: "MSI power mode", hint: "How much power the laptop allows overall.", type: "seg", opts: [["eco", "Eco"], ["comfort", "Comfort"], ["turbo", "Turbo"]] },
+      { id: "charge_limit", label: "Battery charge limit", hint: "A lower limit makes the battery last more years.", type: "seg", opts: [["60", "60%"], ["80", "80%"], ["off", "100%"]] },
+      { id: "brightness", label: "Screen brightness", type: "range", min: 5, max: 100, step: 5, unit: "%" },
+      { id: "aspm", label: "PCIe power saving", hint: "Saves battery. Off gives the lowest lag.", type: "seg", opts: [["performance", "Off"], ["default", "Default"], ["powersave", "On"], ["powersupersave", "Max"]] }]],
+    ["Network", [
+      { id: "wifi", label: "Wi-Fi", type: "switch", off: ["Turn off Wi-Fi?", "Downloads, calls and anything else using it will stop, and nobody can reach this laptop remotely, until you turn it back on here.", "Turn off Wi-Fi"] },
+      { id: "wifi_powersave", label: "Wi-Fi power saving", hint: "Off cuts lag. Uses a little more battery.", type: "switch" },
+      { id: "bluetooth", label: "Bluetooth", type: "switch", off: ["Turn off Bluetooth?", "Any Bluetooth mouse, keyboard, controller or headset will disconnect.", "Turn off Bluetooth"] },
+      { id: "bbr", label: "BBR congestion control", hint: "Often faster on lossy or distant connections.", type: "switch" }]],
+  ].map(([t, items]) => [t, items.filter(has)]).filter(g => g[1].length);
+}
 function groups(s) {
+  if (s.os === "linux") return s.helper ? linuxGroups(s) : [];
   const hw = s.hw, g = hw.gpu || {}, out = [];
   if (s.helper) {
     if (hw.fans.length) out.push(["Cooling", [
@@ -301,6 +331,17 @@ function groups(s) {
 }
 // What each profile sets. Fan speeds apply to every fan.
 function profile(name, everything) {
+  if (LINUX()) {
+    const p = {
+      balanced: { profile: "balanced", turbo: true, cpu_watts: 45, epp: "balance_performance", gpu_clock: 0, fan: "auto" },
+      quiet: { profile: "balanced", turbo: false, cpu_watts: 25, epp: "balance_power", gpu_clock: 1200, fan: "auto" },
+      cool: { profile: "balanced", turbo: false, cpu_watts: 35, epp: "balance_performance", gpu_clock: 1500, fan: 80 },
+      performance: { profile: "performance", turbo: true, cpu_watts: 45, epp: "performance", gpu_clock: 0, fan: 75 },
+    }[name], list = [["fan_max", false]];
+    for (const id in rows) if (id.startsWith("fan:") && (everything || (last.controls || {})[id] !== "curve")) list.push([id, p.fan]);
+    for (const k of ["profile", "turbo", "cpu_watts", "epp", "gpu_clock"]) list.push([k, p[k]]);
+    return list.concat([["cpu_cap", 100]]).filter(([id]) => rows[id]);
+  }
   const g = (last.hw && last.hw.gpu) || {}, lo = g.power_min, top = g.power_max, std = g.power_default;
   const p = {
     balanced: { fan: "auto", turbo: true, cpu_cap: 100, power_mode: "balanced", gpu_power: std, gpu_clock: 0 },
@@ -325,7 +366,7 @@ function buildControls(s) {
   built = key;
   for (const id in rows) delete rows[id];
   $("controls").replaceChildren();
-  if (!s.helper) $("controls").append(el("div", { className: "note" }, "Fan, graphics card and network controls, CPU temperature and voltages need the Sanguine helper. Run helper\\install-helper.ps1 as administrator."));
+  if (!s.helper) $("controls").append(el("div", { className: "note" }, s.os === "linux" ? "Every control, and the full sensor list, needs the Sanguine helper. Run linux/install.sh again, or check: systemctl status sanguine-helper" : "Fan, graphics card and network controls, CPU temperature and voltages need the Sanguine helper. Run helper\\install-helper.ps1 as administrator."));
   profBtns = PROFILES.map(([id, t]) => el("button", { className: "btn", type: "button", onclick: () => useProfile(id) }, t));
   $("controls").append(el("section", { className: "card group" }, el("h3", {}, "Profiles"), el("div", { className: "hint muted", style: "font-size:13.5px" }, "Fans on a curve stay on it."), el("div", { className: "profiles" }, ...profBtns)));
   for (const [title, items, about] of list) {
@@ -408,7 +449,7 @@ async function change(id, value) {
   if (s) showControls(s);
 }
 $("reset").onclick = async () => {
-  if (!await ask("Reset cooling and performance?", "Returns every fan to automatic (curves are kept, switched off), turns turbo on, removes the CPU and GPU caps, clears GPU tuning and selects the Balanced power mode. Network settings stay as they are.", "Reset")) return;
+  if (!await ask("Reset cooling and performance?", "Returns every fan to automatic (curves are kept, switched off), turns turbo on, removes the CPU and GPU caps, clears GPU tuning and selects the Balanced profile. Network settings stay as they are.", "Reset")) return;
   if (last.hw.tune && (last.hw.tune.core || last.hw.tune.mem)) await api("/api/tune", { action: "stock" }).catch(() => {});
   useProfile("balanced", true);
 };
@@ -423,12 +464,13 @@ const PRESETS = [
 const CV = { t0: 20, t1: 100, s0: 30, s1: 100 };
 let cv = null;
 function editCurve(c) {
-  const id = c.id.slice(4), saved = last.controls["curve:" + id], gpu = id.startsWith("/gpu");
+  const id = c.id.slice(4), saved = last.controls["curve:" + id], gpu = /^\/?gpu/.test(id);
   cv = { id, name: c.label, source: saved ? saved.source : gpu ? "gpu" : /case|fan #[2-9]/i.test(c.label) ? "hotter" : "cpu",
     pts: (saved ? saved.points : PRESETS[1][1]).map(p => [...p]), drag: null };
   $("cvt").textContent = c.label + " curve"; $("cverr").textContent = "";
   $("cvsrc").replaceChildren(...SOURCES.map(([v, t]) => el("button", { type: "button", onclick: () => { cv.source = v; drawCurve(); } }, t)));
   $("cvpre").replaceChildren(...PRESETS.map(([t, p]) => el("button", { type: "button", onclick: () => { cv.pts = p.map(q => [...q]); drawCurve(); } }, t)));
+  $("cvsrc").parentNode.hidden = LINUX(); // each laptop fan follows its own chip
   $("curve").showModal(); drawCurve();
 }
 const sourceTemp = () => { const { cpu_temp: a, gpu_temp: b } = latest; return cv.source === "cpu" ? a : cv.source === "gpu" ? b : a == null ? b : b == null ? a : Math.max(a, b); };
@@ -590,7 +632,7 @@ class Burn {
     const fill = prog(FILL); g.useProgram(fill);
     this.big.forEach((b, i) => { g.bindFramebuffer(g.FRAMEBUFFER, b.f); g.viewport(0, 0, b.n, b.n); g.uniform1ui(g.getUniformLocation(fill, "seed"), 77 + i * 991); g.drawArrays(g.TRIANGLES, 0, 3); });
     if (g.getError()) throw new Error("There isn't enough free video memory for the test");
-    this.px = new Uint32Array(512 * 512 * 4); this.loops = 4;
+    this.px = new Uint32Array(512 * 512 * 4); this.loops = 4; this.count = 0;
   }
   pass() { // one block of work, then its answer
     const g = this.g, w = this.work;
@@ -600,6 +642,7 @@ class Burn {
     g.drawArrays(g.TRIANGLES, 0, 3); g.readPixels(0, 0, 512, 512, g.RGBA_INTEGER, g.UNSIGNED_INT, this.px);
     if (g.isContextLost()) this.lost = true;
   }
+  step() { this.pass(); return { passes: ++this.count, bad: this.lost ? 0 : this.wrong(), alive: true }; }
   learn() { // size the block to about 160 ms (Windows resets a driver stuck for 2 s), then record the answer
     for (;;) { this.pass(); const t = performance.now(); this.pass(); const ms = performance.now() - t; if (ms > 120 || this.loops >= 1 << 16) break; this.loops = Math.ceil(this.loops * Math.min(4, 170 / Math.max(ms, 1))); }
     this.answer = this.px.slice(); this.pass();
@@ -612,34 +655,62 @@ class Burn {
   }
   end() { for (const b of [...this.big, this.out]) { this.g.deleteTexture(b.t); this.g.deleteFramebuffer(b.f); } this.g.getExtension("WEBGL_lose_context")?.loseContext(); }
 }
+// On Linux the window may draw on another chip, so the server runs the same test on the card.
+class RemoteBurn {
+  constructor() { this.passes = 0; this.moved = Date.now(); }
+  async ask(action) {
+    const s = await api("/api/burn", { action });
+    if (s.error) throw new Error(s.error);
+    if (s.phase === "ended" && !s.bad) throw new Error("The test stopped unexpectedly, so the setting was undone");
+    return s;
+  }
+  async learn(stopped) {
+    await this.ask("start");
+    for (let i = 0; i < 120; i++) { if (stopped()) return; if ((await this.ask("status")).phase === "ready") return; await new Promise(r => setTimeout(r, 250)); }
+    throw new Error("The test took too long to start");
+  }
+  async step(first) {
+    if (first) await this.ask("go");
+    await new Promise(r => setTimeout(r, 500));
+    const s = await this.ask("status");
+    if (s.passes > this.passes) { this.passes = s.passes; this.moved = Date.now(); }
+    if (Date.now() - this.moved > 8000) throw new Error("The graphics card stopped answering, so the setting was undone");
+    return { passes: s.passes, bad: s.bad, alive: Date.now() - this.moved < 3000 };
+  }
+  paint() {}
+  end() { api("/api/burn", { action: "stop" }).catch(() => {}); }
+}
 const TEST_SECONDS = 180;
 async function testTune(core, mem, seconds = TEST_SECONDS) {
   if ($("burn").open) return;
   if (!await ask("Test this setting?", `Core ${signed(core)}, memory ${signed(mem)}. The card runs flat out for ${Math.round(seconds / 60)} minutes and checks its own answers. If the setting is too much, the screen can go black, a game can crash or the PC can restart. Save your work and close games first. A restart always goes back to stock.`, "Start test")) return;
   const say = t => { $("bnstat").textContent = t; }, bar = $("bnbar").firstElementChild;
-  let burn, stop = "", tried = false, beat = 0, top = 0, passes = 0;
+  let burn, stop = "", tried = false, begun = false, beat = 0, top = 0, passes = 0;
   tu.note.textContent = "";
   // A fresh canvas each time: a lost graphics context can't be reused.
   const cv2 = el("canvas", { id: "bncv", width: 512, height: 512 }); $("bncv").replaceWith(cv2);
   bar.style.width = 0; say("Working out the right answers at the current setting"); $("burn").showModal();
   $("bnstop").onclick = () => { stop = "Test stopped. The setting was undone."; };
   $("burn").oncancel = e => { e.preventDefault(); $("bnstop").onclick(); };
-  const hid = () => { if (document.hidden) stop = "The window was hidden during the test, so the setting was undone."; };
+  cv2.style.display = LINUX() ? "none" : "";
+  if (LINUX()) $("bnhint").textContent = "You can keep this window in the background, but don't close it. If the screen goes black for a moment or the laptop freezes, leave it alone: the setting is undone automatically.";
+  const hid = () => { if (document.hidden && !LINUX()) stop = "The window was hidden during the test, so the setting was undone."; };
   document.addEventListener("visibilitychange", hid);
   try {
     await new Promise(r => setTimeout(r, 100));
-    burn = new Burn(cv2); burn.learn();
+    burn = LINUX() ? new RemoteBurn() : new Burn(cv2); await burn.learn(() => stop);
+    if (stop) throw new Error("Test stopped. Nothing was changed.");
     const t0 = performance.now(); tried = true;
     await api("/api/tune", { action: "try", core, mem });
     for (;;) {
       const at = (performance.now() - t0) / 1000;
       if (stop) throw new Error(stop);
       if (at >= seconds) break;
-      burn.pass(); passes++;
+      const now = await burn.step(!begun); begun = true; passes = now.passes;
       if (burn.lost) throw new Error("The graphics driver reset during the test, so the setting was undone.");
-      const bad = burn.wrong();
+      const bad = now.bad;
       if (bad) throw new Error(`The card made ${fmt(bad)} calculation error${bad === 1 ? "" : "s"} after ${Math.round(at)} seconds, so the setting was undone. Try a lower offset.`);
-      if (at - beat > 2) {
+      if (at - beat > 2 && now.alive) {
         beat = at; await api("/api/tune", { action: "beat" });
         burn.paint(at); top = Math.max(top, latest.gpu_temp || 0); bar.style.width = 100 * at / seconds + "%";
         say(`${Math.ceil(seconds - at)} s left \u00b7 ${fmt(latest.gpu_clock)} MHz \u00b7 ${fmt(latest.gpu_temp)}\u00b0C \u00b7 no errors in ${fmt(passes)} checks`);
@@ -672,6 +743,13 @@ const CHARTS = [
 for (const c of CHARTS) c.all = c.s;
 let F = {}, points = [], latest = {}, range = 300, table = false, cross = null;
 
+// Only what is on screen (or nearly) is redrawn: painting is the costly part, above all on Linux.
+const seen = new Set();
+const watcher = new IntersectionObserver(list => {
+  let more = false;
+  for (const e of list) if (e.isIntersecting) { more ||= !seen.has(e.target); seen.add(e.target); } else seen.delete(e.target);
+  if (more && latest.t) { drawAll(); showSensors(last.sensors); }
+}, { rootMargin: "200px" });
 function choose(box, opts, get, set) {
   const bs = opts.map(([v, t]) => el("button", { type: "button", onclick: () => { set(v); paint(); drawAll(); } }, t));
   const paint = () => bs.forEach((b, i) => b.setAttribute("aria-pressed", opts[i][0] === get()));
@@ -681,7 +759,7 @@ function buildCharts() {
   for (const c of CHARTS) {
     c.legend = el("div", { className: "legend" }); c.body = el("div");
     c.card = el("section", { className: "card", hidden: !!c.optional }, el("h3", {}, `${c.title} (${c.unit})`), c.legend, c.body);
-    $("charts").append(c.card);
+    $("charts").append(c.card); watcher.observe(c.card);
   }
 }
 function windowed() {
@@ -710,7 +788,7 @@ function drawAll() {
   for (const c of CHARTS) {
     const has = f => points.some(p => p[F[f]] != null), live = c.all.filter(s => has(s[0]));
     if (c.optional) c.card.hidden = !live.length || (c.unless && has(c.unless));
-    if (c.card.hidden) continue;
+    if (c.card.hidden || (c.body.firstChild && !seen.has(c.card))) continue;
     c.s = live.length ? live : c.all;
     if (c.fans) { // use the names the helper gave them
       const board = (latest.fans || []).filter(f => !f[2]).map(f => f[0].replace(/ fan$/i, ""));
@@ -854,7 +932,7 @@ function showNow(s) {
   $("heat").style.backgroundColor = `rgb(${mix(18, 143)},${mix(6, 11)},${mix(8, 24)})`;
   $("herolabel").textContent = cpuKnown ? "CPU temperature" : "GPU temperature";
   $("cpu").textContent = fmt(hero);
-  $("cpustate").replaceChildren(s.hw.too_hot ? status("crit", "Too hot: manually set fans raised to full speed") : heat(hero));
+  $("cpustate").replaceChildren(s.hw.too_hot ? status("crit", "Too hot: manually set fans raised to full speed") : n.slowed ? status("warn", "Slowing down to stay cool") : heat(hero));
   showScale(hero, [cpuKnown && ["GPU", n.gpu_temp], ["SSD", n.ssd_temp]].filter(m => m && m[1] != null));
   $("figs").replaceChildren(
     cpuKnown ? fig("GPU temperature", fmt(n.gpu_temp) + "\u00b0C", n.gpu_hot == null ? heat(n.gpu_temp) : `Hot spot ${fmt(n.gpu_hot)}\u00b0`)
@@ -867,8 +945,9 @@ function showNow(s) {
 
   $("machine").textContent = [s.model, short(s.cpu_name), short(n.gpu_name)].filter(Boolean).join(" \u00b7 ");
 
-  // Windows lists the two threads of a core next to each other.
-  const th = n.threads || [], per = s.cores ? Math.max(1, Math.round(th.length / s.cores)) : 1;
+  // Windows lists the two threads of a core next to each other. Linux lists all first threads, then all second.
+  const raw = n.threads || [], half = s.cores || raw.length;
+  const th = s.os === "linux" && raw.length === 2 * half ? raw.flatMap((_, i) => i < half ? [raw[i], raw[i + half]] : []) : raw, per = s.cores ? Math.max(1, Math.round(th.length / s.cores)) : 1;
   $("cores").replaceChildren(...Array.from({ length: Math.ceil(th.length / per) }, (_, i) => {
     const own = th.slice(i * per, (i + 1) * per);
     return el("div", { className: "core", title: `Core ${i}: ${own.map(v => fmt(v) + "%").join(" and ")}` },
@@ -881,19 +960,21 @@ function showNow(s) {
     return el("div", { className: "meter" }, el("div", { className: "cap" }, el("span", {}, name, pc >= 90 ? el("span", {}, " ", status("warn", "Nearly full")) : null), el("span", { className: "num muted" }, `${gib(pair[0])} of ${gib(pair[1])} GiB`)),
       el("div", { className: "track", role: "meter", "aria-label": name, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(pc) }, el("i", { style: `width:${pc}%;${pc >= 90 ? "background:var(--warn)" : ""}` })));
   };
-  $("meters").replaceChildren(...[meter("Memory", n.mem), meter("Page file", n.swap), meter("GPU memory", n.vram), meter("System drive", n.disk)].filter(Boolean));
+  $("meters").replaceChildren(...[meter("Memory", n.mem), meter(s.os === "linux" ? "Swap" : "Page file", n.swap), meter("GPU memory", n.vram), meter(s.os === "linux" ? "Main drive" : "System drive", n.disk)].filter(Boolean));
 
   const up = n.uptime, link = s.link, dd = [
     ["CPU temperature", cpuKnown ? fmt(n.cpu_temp) + "\u00b0C" : "Needs the helper"],
     ...(n.ram_temp == null ? [] : [["Memory temperature", fmt(n.ram_temp) + "\u00b0C"]]),
     ["SSD temperature", fmt(n.ssd_temp) + "\u00b0C"],
-    ["Firmware thermal zones", n.zones.length ? n.zones.map(([z, t]) => `${z} ${t}\u00b0`).join(" / ") : "\u2013"],
+    ...(s.os === "linux" ? [["Wi-Fi card temperature", fmt(n.wifi_temp) + "\u00b0C"], ["Load average", n.load.map(v => fmt(v, 1)).join(" / ")]]
+      : [["Firmware thermal zones", n.zones.length ? n.zones.map(([z, t]) => `${z} ${t}\u00b0`).join(" / ") : "\u2013"]]),
     ["Network adapter", link.iface || "Not connected"],
     ["Link speed", link.rate == null ? "\u2013" : `${fmt(link.rate)} Mbit/s`],
     ...(link.signal == null ? [] : [["Wi-Fi signal", `${link.signal}% (${link.signal >= 70 ? "strong" : link.signal >= 45 ? "fair" : "weak"})`]]),
     ["Router response", link.ping == null ? "\u2013" : `${fmt(link.ping)} ms`],
     ["Disk read / write", `${rate(n.disk_read)} / ${rate(n.disk_write)}`],
-    ...(n.battery == null ? [] : [["Battery", `${n.battery}%, ${n.plugged_in ? "plugged in" : "on battery"}`]]),
+    ...(n.battery == null ? [] : [["Battery", `${n.battery}%, ${n.plugged_in ? "plugged in" : "on battery"}` + (n.battery_w ? `, ${fmt(n.battery_w, 1)} W` : "")]]),
+    ...(n.battery_health == null ? [] : [["Battery health", `${n.battery_health}% of original capacity`]]),
     ["Uptime", `${up >= 86400 ? Math.floor(up / 86400) + " d " : ""}${Math.floor(up % 86400 / 3600)} h ${Math.floor(up % 3600 / 60)} min`]];
   $("details").replaceChildren(...dd.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
 
@@ -904,7 +985,7 @@ function showNow(s) {
 }
 async function stop(p) {
   document.activeElement.blur();
-  if (!await ask(`Stop ${p.name}?`, "Its windows will be asked to close. A background process is ended at once. Anything unsaved may be lost.", "Stop")) return;
+  if (!await ask(`Stop ${p.name}?`, LINUX() ? "It is asked to close. Anything unsaved may be lost." : "Its windows will be asked to close. A background process is ended at once. Anything unsaved may be lost.", "Stop")) return;
   $("procerr").textContent = "";
   try { await api("/api/stop", { pid: p.pid, started: p.started }); }
   catch (e) { $("procerr").textContent = `${p.name} wasn't stopped: ${e.message}.`; }
@@ -913,8 +994,8 @@ async function stop(p) {
 /* ---------- All sensors ---------- */
 const KINDS = { Temperature: ["Temperatures", "\u00b0C", 1], Fan: ["Fans", " RPM", 0], Control: ["Fan drive", "%", 0], Voltage: ["Voltages", " V", 3], Power: ["Power", " W", 1], Current: ["Current", " A", 2],
   Clock: ["Clocks", " MHz", 0], Load: ["Load", "%", 1], Factor: ["Multipliers and counters", "", 2], Level: ["Health", "%", 0], Data: ["Data", " GB", 1], SmallData: ["Data", " MB", 0],
-  Throughput: ["Throughput", "", 0], TimeSpan: ["Time", " s", 0], Timing: ["Timings", " ns", 3], Energy: ["Energy", " mWh", 0], Noise: ["Noise", " dBA", 0], Humidity: ["Humidity", "%", 0], Frequency: ["Frequency", " Hz", 0] };
-let sensorKey = "", cells = [];
+  Throughput: ["Throughput", "", 0], TimeSpan: ["Time", " s", 0], Timing: ["Timings", " ns", 3], Energy: ["Energy", " mWh", 0], Noise: ["Noise", " dBA", 0], Humidity: ["Humidity", "%", 0], Frequency: ["Frequency", " Hz", 0], Signal: ["Signal", " dBm", 0] };
+let sensorKey = "", sensorDrawn = "", cells = [];
 function reading(kind, v) {
   if (v == null) return "\u2013";
   if (kind === "Throughput") return rate(v);
@@ -945,7 +1026,8 @@ function showSensors(list) {
     }));
     filterSensors();
   }
-  list.forEach((s, i) => cells[i].forEach((c, j) => { const t = reading(s[2], s[4 + j]); if (c.textContent !== t) c.textContent = t; }));
+  if (seen.has($("sensors")) || key !== sensorDrawn) list.forEach((s, i) => cells[i].forEach((c, j) => { const t = reading(s[2], s[4 + j]); if (c.textContent !== t) c.textContent = t; }));
+  sensorDrawn = key;
 }
 function filterSensors() {
   const q = $("sfilter").value.trim().toLowerCase();
@@ -962,7 +1044,7 @@ function filterSensors() {
 $("sfilter").oninput = filterSensors;
 
 /* ---------- Loop ---------- */
-let fails = 0;
+let fails = 0, shown = "";
 async function tick() {
   if (!document.hidden) {
     try {
@@ -972,7 +1054,10 @@ async function tick() {
       s.fields.forEach((f, i) => F[f] = i);
       points = points.concat(s.points).slice(-1800); latest = s.latest; last = s;
       if (latest.t) { showNow(s); drawAll(); showSensors(s.sensors); if ($("curve").open && cv.drag == null && !$("cvsvg").contains(document.activeElement)) drawCurve(); }
-      if (!pending && !busyBefore && Object.keys(s.controls).length) { buildControls(s); showControls(s.controls); showTune(s.hw.tune); if (!applying) showProfile(s.controls); }
+      if (!pending && !busyBefore && Object.keys(s.controls).length) { buildControls(s);
+        const now = JSON.stringify([built, s.controls, s.hw.fans, s.hw.too_hot, s.hw.tune, applying]);
+        if (now !== shown) { shown = now; showControls(s.controls); showTune(s.hw.tune); if (!applying) showProfile(s.controls); }
+      }
     } catch (e) { fails++; console.error(e); }
     $("offline").hidden = fails < 3;
   }
@@ -980,7 +1065,7 @@ async function tick() {
 }
 choose("range", [[300, "5 min"], [900, "15 min"], [3600, "1 hour"]], () => range, v => range = v);
 choose("view", [[false, "Charts"], [true, "Table"]], () => table, v => { table = v; CHARTS.forEach(c => c.body.replaceChildren()); });
-buildScale(); buildCharts(); tick();
+buildScale(); buildCharts(); watcher.observe($("sensors")); tick();
 addEventListener("resize", () => latest.t && drawAll());
 </script>
 </body>

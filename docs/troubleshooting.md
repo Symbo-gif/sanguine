@@ -20,4 +20,10 @@ resets. Use "Retest last good" to bring the last one back.
 **A control says it was not changed.** A group policy or the PC maker's software may own that
 setting. OMEN Gaming Hub can also change the power mode.
 
+**Linux: there are no controls.** Check the helper with `systemctl status sanguine-helper` and
+`journalctl -u sanguine-helper`, or run `linux/install.sh` again.
+
+**Linux: a control is missing.** Hidden controls aren't available on that laptop. For example, some
+firmware blocks PCIe power saving.
+
 **"Sanguine has stopped receiving readings."** Close the window and open it again.

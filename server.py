@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The part of Sanguine that reads sensors, applies settings and serves the page.
 
-app.py runs this and opens the window. To use a browser instead, run
+app.py (linux/app.py on Linux) runs this and opens the window. To use a browser instead, run
 `python server.py` and open http://127.0.0.1:8765. It only listens on this machine.
 """
 import argparse
@@ -22,9 +22,12 @@ from pathlib import Path
 import psutil
 
 import hardware
-import winapi
 
-__version__ = "2.2.0"
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import winapi
+
+__version__ = "3.0.0"
 HERE = Path(__file__).resolve().parent
 STEP = 2             # seconds between samples
 KEEP = 3600 // STEP  # one hour of history
@@ -71,6 +74,8 @@ def parse_gpu(line):
 
 
 class Monitor:
+    platform = "windows"
+
     def __init__(self):
         self.lock = threading.Lock()
         self.set_lock = threading.Lock()
@@ -78,8 +83,11 @@ class Monitor:
         self.latest, self.controls, self.procs, self.link = {}, {}, [], {}
         self.gpu, self.hw, self.zones, self.ssd = {}, {}, [], None
         self.hw_at, self.bluetooth = -99, None
-        self.reader, self.setter = hardware.Helper(), hardware.Helper()
         self.procs_cache = {}
+        self.setup()
+
+    def setup(self):
+        self.reader, self.setter = hardware.Helper(), hardware.Helper()
         bios = r"HARDWARE\DESCRIPTION\System\BIOS"
         cpu = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
         self.model = registry(bios, "SystemProductName")
@@ -95,13 +103,17 @@ class Monitor:
             threading.Thread(target=target, daemon=True).start()
 
     # -- readings ---------------------------------------------------------
-    def gpu_loop(self):
+    @staticmethod
+    def nvidia_smi():
         exe = shutil.which("nvidia-smi")
         query = ("name,temperature.gpu,utilization.gpu,power.draw,clocks.gr,"
                  "memory.used,memory.total,fan.speed")
-        while exe:
-            line = out(exe, "-i", "0", f"--query-gpu={query}", "--format=csv,noheader,nounits")
-            gpu = parse_gpu(line.strip())
+        return exe and parse_gpu(out(exe, "-i", "0", f"--query-gpu={query}",
+                                     "--format=csv,noheader,nounits").strip())
+
+    def gpu_loop(self):
+        while shutil.which("nvidia-smi"):
+            gpu = self.nvidia_smi()
             if gpu:
                 self.gpu = {**gpu, "at": time.monotonic()}
             time.sleep(STEP)
@@ -156,7 +168,7 @@ class Monitor:
         mem, swap = psutil.virtual_memory(), psutil.swap_memory()
         disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
         battery = psutil.sensors_battery()
-        now = {
+        self.record({
             "t": round(time.time(), 1),
             "cpu_temp": h.get("cpu_temp"), "gpu_temp": g.get("temp"), "ssd_temp": self.ssd,
             "cpu_use": round(sum(threads) / len(threads), 1), "gpu_use": g.get("use"),
@@ -177,18 +189,17 @@ class Monitor:
             "battery": battery and round(battery.percent),
             "plugged_in": battery.power_plugged if battery else True,
             "uptime": time.time() - psutil.boot_time(),
-        }
+        })
+
+    def record(self, now):
         with self.lock:
             self.latest = now
-            self.history.append([now[f] for f in FIELDS])
+            self.history.append([now.get(f) for f in FIELDS])
 
     def slow_loop(self):
         n = 0
         while True:
-            for job, every in ((self.read_procs, 1), (self.read_link, 2),
-                               (self.read_drive, 2), (self.read_zones, 6),
-                               (self.read_bluetooth, 12),
-                               (self.read_controls, 1)):
+            for job, every in self.slow_jobs():
                 if n % every == 0:
                     try:
                         job()
@@ -196,6 +207,10 @@ class Monitor:
                         print(job.__name__, "failed:", e, file=sys.stderr)
             n += 1
             time.sleep(5)
+
+    def slow_jobs(self):
+        return ((self.read_procs, 1), (self.read_link, 2), (self.read_drive, 2),
+                (self.read_zones, 6), (self.read_bluetooth, 12), (self.read_controls, 1))
 
     def read_drive(self):
         self.ssd = winapi.drive_temperature(0)
@@ -308,16 +323,27 @@ class Monitor:
         self.hw_at = time.monotonic()
         return self.hw["tune"]
 
+    def burn(self, action):
+        raise ValueError("The page runs the test itself on Windows")
+
+    @staticmethod
+    def close_windows(pid):
+        return winapi.close_windows(pid)
+
     def stop(self, pid, started):
         try:
             p = psutil.Process(pid)
             if (p.create_time() != started or pid == os.getpid()
                     or p.username() != psutil.Process().username()):
                 raise RuntimeError("That process has changed or isn't yours")
-            if not winapi.close_windows(pid):
+            if not self.close_windows(pid):
                 p.terminate()
         except psutil.Error:
             raise RuntimeError("That process is no longer running, or is protected") from None
+
+    def hw_state(self):
+        hw = self.hardware()
+        return {k: hw.get(k) for k in ("fans", "gpu", "adapters", "nic_name", "too_hot", "tune")}
 
     def state(self, since):
         with self.lock:
@@ -328,7 +354,7 @@ class Monitor:
                 "procs": self.procs, "link": self.link, "model": self.model,
                 "cpu_name": self.cpu_name, "cores": psutil.cpu_count(logical=False),
                 "version": __version__, "helper": bool(hw), "sensors": hw.get("sensors", []),
-                "hw": {k: hw.get(k) for k in ("fans", "gpu", "adapters", "nic_name", "too_hot", "tune")}}
+                "hw": self.hw_state(), "os": self.platform}
 
 
 def apply_setting(name, value):
@@ -409,6 +435,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"controls": self.mon.set(body["name"], body["value"])})
             if self.path == "/api/tune":
                 return self.reply(200, {"tune": self.mon.tune(body)})
+            if self.path == "/api/burn":
+                return self.reply(200, self.mon.burn(body["action"]))
             if self.path == "/api/stop":
                 self.mon.stop(int(body["pid"]), float(body["started"]))
                 return self.reply(200, {})
@@ -421,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False  # on Windows, reuse would let two apps share the port
+    allow_reuse_address = not WINDOWS  # on Windows, reuse would let two apps share the port
 
 
 def create(port=0):
@@ -429,7 +457,11 @@ def create(port=0):
     server = Server(("127.0.0.1", port), Handler)
     port = server.server_address[1]
     Handler.hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
-    Handler.mon = Monitor()
+    if WINDOWS:
+        Handler.mon = Monitor()
+    else:
+        from linux.monitor import LinuxSide
+        Handler.mon = type("LinuxMonitor", (LinuxSide, Monitor), {})()
     Handler.mon.start()
     return server
 

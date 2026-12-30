@@ -1,6 +1,6 @@
 # Sanguine
 
-A blood-red control dashboard for Windows gaming PCs: every sensor, live history, and real control
+A blood-red control dashboard for Windows gaming PCs and an MSI laptop on Linux: every sensor, live history, and real control
 of fans, graphics card, processor and network in one window. No account, no telemetry.
 
 ![The Sanguine dashboard](docs/screenshot.png)
@@ -23,7 +23,7 @@ of fans, graphics card, processor and network in one window. No account, no tele
 
 ![Testing a graphics card setting](docs/gpu-test.jpg)
 
-## Install
+## Install on Windows
 
 You need Windows 10 or 11, [Python 3.10+](https://www.python.org/downloads/) and Microsoft Edge
 (already part of Windows). For fan, GPU and network controls you also need
@@ -48,7 +48,31 @@ needs it: you lose fan, GPU and adapter controls, CPU temperature, voltages and 
 Sanguine runs from the folder you cloned, so keep it. To remove everything, run
 `helper\install-helper.ps1 -Remove` as administrator, then `install.ps1 -Remove`, and delete the folder.
 
-## Coming from 1.0
+## Install on Linux
+
+Made for the MSI Creator Z16 A11UE/A11UET on Pop!_OS 24.04. Other laptops get the readings and the
+controls their hardware offers, but no fan, MSI power mode or battery limit control: those are only
+used on this model's controller firmware (1571EMS1.1xx).
+
+```sh
+git clone https://github.com/Symbo-gif/sanguine && sh sanguine/linux/install.sh
+```
+
+It asks for sudo to install the helper service. To remove everything, run
+`sh linux/install.sh --remove`.
+
+![Sanguine on the laptop](docs/laptop.jpg)
+
+On top of the sensors, curves, profiles and GPU tuning above, the laptop has Cooler Boost, a silent fan
+style, a CPU power limit in watts, CPU eagerness, the Pop!_OS power profile, MSI power mode, battery charge
+limit, brightness, an Intel graphics cap, Wi-Fi power saving and BBR. The GPU power limit is fixed by
+the laptop, so there is no slider for it.
+
+Laptop fan limits: speeds can't go below 30%. The controller itself runs the curve, in six steps, and its
+hottest step always keeps at least the factory speed, even if Sanguine crashes. At 95°C with custom
+fans, Cooler Boost comes on until 85°C.
+
+## Coming from 1.0 on Windows
 
 Version 1.0 suggested turning on LibreHardwareMonitor's **Remote Web Server**. Please turn it off.
 In 0.9.6 it accepts fan commands without a password and lets any web page call it. The helper
@@ -72,7 +96,10 @@ replaces it.
 
 ## Limits
 
-- Tested on one machine: an HP OMEN 16L (board 8D31, Ryzen 7 8700F, RTX 4060), Windows 11. Other
+- Linux: tested on one Creator Z16 A11UET. The GPU test needs about 350 MB of free video memory.
+  Overclocking there has been tried only with a small underclock. Wi-Fi and Bluetooth switches,
+  suspend, a real driver fault and the 95°C safeguard are untested.
+- Windows: tested on one machine, an HP OMEN 16L (board 8D31, Ryzen 7 8700F, RTX 4060), Windows 11. Other
   boards show whichever fans LibreHardwareMonitor can control.
 - The "CPU fan" and "Case fan" names on that board are inferred from how they behave.
 - Not yet tried on real hardware: turning off Ethernet or Bluetooth, the wired card tuning switches. The
@@ -88,8 +115,6 @@ replaces it.
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 - [Changelog](CHANGELOG.md)
-
-Sanguine began as a Linux app for an MSI laptop; this is its Windows desktop edition.
 
 ## License
 

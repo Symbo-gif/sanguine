@@ -9,4 +9,7 @@ The optional helper runs as administrator from `C:\Program Files`, where normal 
 It listens on a named pipe limited to your account on this PC. Programs already running as you could
 ask it to change the same fan, GPU and network settings the dashboard offers, within the same limits.
 
+On Linux the helper is a root service whose files only root can change. It listens on a Unix socket
+limited to your account and root, and can't use the network.
+
 To report a problem privately, use **Security > Report a vulnerability** on the GitHub repository.

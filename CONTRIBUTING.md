@@ -14,6 +14,8 @@ python -m unittest discover tests
 powershell -ExecutionPolicy Bypass -File tests\run-cooling-tests.ps1
 ```
 
+On Linux: `python3 -m unittest discover linux/tests`
+
 - Keep it small: standard library plus psutil, no build step.
 - The dashboard must work without administrator rights. Anything that needs them goes in the helper,
   with a fixed name and a checked value.

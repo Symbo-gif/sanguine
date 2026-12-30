@@ -81,6 +81,26 @@ While an offset is active the helper also watches the Windows event log for grap
 and returns to stock if it sees one. The last setting that passed is offered again after a restart,
 but has to be retested.
 
+## Linux
+
+`server.py`, `hardware.py` and `index.html` are shared. The rest is in `linux/`:
+
+| File | Job |
+|---|---|
+| `app.py` | The window (GTK and WebKitGTK) |
+| `monitor.py` | Readings from `/sys` and psutil |
+| `helper.py` | Root service: sensors, fans, GPU, power, network |
+| `rules.py` | Fan tables and when a clock offset is kept or undone |
+| `gputest.py` | The stability test, on the NVIDIA card through EGL |
+
+- `sanguine-helper.service` runs root-owned files from `/usr/local/lib/sanguine`. It listens on
+  `/run/sanguine/helper.sock`, which only you and root can open, and can't open network connections.
+- Fans, MSI power mode and charge limit are registers in the embedded controller, reached with `ec_sys`. The
+  map comes from the msi-ec driver. Factory fan tables are saved before the first change and put
+  back when the helper stops.
+- The window is usually drawn by the Intel chip, so the GPU test runs in its own process.
+- Driver faults are spotted as `NVRM: Xid` lines in the kernel log.
+
 ## Preview in a browser
 
 `python server.py`, then open <http://127.0.0.1:8765>.
