@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Sanguine</title>
+<link rel="icon" href="/icon.svg">
+<style>
+:root {
+  --black: #000; --surface: #0d0809; --raised: #1a0e10; --line: #2b1417; --axis: #57343a;
+  --ink: #f4ebe8; --ink-2: #ae9693; --blood: #8f0b18; --blood-hi: #b3121f; --track: #35090f;
+  --cpu: #e0263a; --gpu: #d28e05; --ssd: #9887ef; --fan: #cdbbb6; --down: #5f8fd0; --up: #e24d8b;
+  --warn: #fbb315;
+  --num: "Fira Sans Condensed", "Roboto Condensed", "Bahnschrift SemiCondensed", "Arial Narrow", system-ui, sans-serif;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--black); color: var(--ink); color-scheme: dark; overflow-x: clip;
+  font: 15px/1.45 "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }
+h1, h2, h3, p { margin: 0; }
+h2 { font: 600 24px/1.1 var(--num); }
+h3 { font: 600 17px/1.25 var(--num); }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+::selection { background: var(--blood-hi); color: #fff; }
+.muted { color: var(--ink-2); }
+.num { font-variant-numeric: tabular-nums; }
+.wrap { max-width: 1440px; margin: 0 auto; padding-inline: max(16px, min(3vw, 32px)); }
+.banner { background: var(--ink); color: #000; padding: 12px 0; }
+
+/* The band runs from black to blood red with the CPU temperature (set in showNow).
+   No transitions up here: animating an area this big kept the CPU busy all the time. */
+.heat { background: #16070a; padding-block: 18px 26px; border-bottom: 1px solid var(--line); }
+.heat header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.heat h1 { font: 600 24px/1.1 var(--num); }
+.heat .soft { color: #f0d5d0; }
+.top { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px 40px; align-items: end; margin-top: 14px; }
+.big { font: 600 clamp(104px, 15vw, 188px)/.82 var(--num); letter-spacing: -.035em; margin: 10px 0 16px -.03em; white-space: nowrap; }
+.big sup { font-size: .34em; font-weight: 500; letter-spacing: 0; vertical-align: 1.12em; line-height: 0; margin-left: .06em; }
+.figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 24px; }
+.figs > div { border-top: 1px solid rgba(255,255,255,.28); padding: 10px 0 16px; }
+.figs .val { font: 600 32px/1.1 var(--num); margin: 1px 0 3px; white-space: nowrap; }
+.figs .sub { font-size: 14px; color: #f0d5d0; min-height: 20px; }
+.status { display: inline-flex; align-items: center; gap: 7px; }
+.status svg { width: 16px; height: 16px; flex: none; }
+.big + .status { font-size: 17px; min-height: 25px; }
+
+.scale { position: relative; height: 74px; margin-top: 18px; }
+.scale .rail { position: absolute; left: 0; right: 0; top: 28px; height: 12px; background: rgba(0,0,0,.42); }
+.scale .fill { height: 100%; background: var(--ink); }
+.scale .tick { position: absolute; top: 28px; height: 12px; width: 1px; background: rgba(160,60,60,.7); }
+.scale .mark { position: absolute; top: 22px; height: 24px; width: 3px; margin-left: -1.5px; background: #fff; outline: 2px solid #000; }
+.scale .tag { position: absolute; top: 49px; font-size: 14px; white-space: nowrap; transform: translateX(-50%); }
+.scale .tag.left { transform: translateX(-100%); padding-right: 5px; } .scale .tag.right { transform: none; padding-left: 5px; }
+.scale .end { position: absolute; top: 0; font-size: 14px; color: #f0d5d0; }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 384px; gap: 28px; align-items: start; padding-block: 26px 56px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; min-height: 40px; }
+.bar h2 { margin-right: auto; }
+.charts, .below { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.below { margin-top: 10px; }
+.card { background: var(--surface); border-radius: 3px; padding: 16px 18px 18px; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 16px; min-height: 22px; font-size: 14px; color: var(--ink-2); margin: 2px 0 8px; }
+.legend b { color: var(--ink); font-weight: 600; }
+.key { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 7px; }
+.plot { position: relative; height: 176px; }
+.plot svg { display: block; width: 100%; height: 100%; }
+.plot text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tip { position: absolute; top: 4px; pointer-events: none; background: var(--raised); z-index: 2; border: 1px solid var(--axis);
+  border-radius: 3px; padding: 8px 11px; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 20px #000; }
+.tip b { font-size: 14px; margin-right: 7px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-weight: 400; color: var(--ink-2); padding: 5px 8px 5px 0; }
+td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); }
+th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; }
+th:last-child, td:last-child { padding-right: 0; }
+.scroll { height: 176px; overflow: auto; padding-right: 12px; scrollbar-color: var(--blood) transparent; scrollbar-width: thin; }
+
+.meter { margin-top: 14px; }
+.meter .cap { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.track { height: 10px; background: var(--track); }
+.track i { display: block; height: 100%; background: var(--cpu); }
+.cores { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-top: 12px; }
+.core .pair { height: 118px; display: flex; gap: 2px; align-items: flex-end; border-bottom: 1px solid var(--axis); justify-content: center; }
+.core .pair i { flex: 1; max-width: 18px; background: var(--cpu); border-radius: 3px 3px 0 0; min-height: 1px; }
+.core p { text-align: center; font-size: 13px; margin-top: 5px; }
+dl { display: grid; grid-template-columns: auto 1fr; margin: 8px 0 0; }
+dt, dd { margin: 0; padding: 7px 0; border-top: 1px solid var(--line); }
+dt:first-of-type, dt:first-of-type + dd { border-top: 0; }
+dt { color: var(--ink-2); padding-right: 12px; }
+dd { text-align: right; font-variant-numeric: tabular-nums; }
+.name { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.controls { display: grid; gap: 10px; }
+.row { padding: 13px 0; border-top: 1px solid var(--line); }
+.group h3 + .row { border-top: 0; padding-top: 9px; }
+.group .row:last-child { padding-bottom: 0; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.line > b { flex: none; font: 600 20px/1 var(--num); }
+.row .hint { font-size: 13.5px; color: var(--ink-2); margin-top: 1px; }
+.row .err { font-size: 14px; margin-top: 8px; }
+.row.busy { opacity: .5; }
+.switch { appearance: none; flex: none; width: 54px; height: 30px; border-radius: 3px; background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--axis); position: relative; cursor: pointer; margin: 0; transition: background .15s; }
+.switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 2px; background: var(--ink-2); transition: transform .15s, background .15s; }
+.switch:checked { background: var(--blood-hi); box-shadow: none; }
+.switch:checked::after { transform: translateX(24px); background: #fff; }
+.seg { display: flex; background: var(--raised); border-radius: 3px; padding: 3px; }
+.row .seg { margin-top: 10px; }
+.seg button { flex: 1; border: 0; background: none; padding: 7px 10px; border-radius: 2px; cursor: pointer; white-space: nowrap; color: var(--ink-2); transition: background .15s; }
+.seg button:hover:enabled { color: var(--ink); }
+.seg button[aria-pressed=true] { background: var(--blood); color: #fff; font-weight: 500; }
+.switch:disabled, .seg button:disabled { cursor: default; }
+input[type=range] { appearance: none; width: 100%; height: 32px; margin: 6px 0 -6px; background: none; cursor: pointer; --t: linear-gradient(to right, var(--blood-hi) var(--p, 100%), var(--track) 0); }
+input[type=range]::-webkit-slider-runnable-track { height: 8px; background: var(--t); }
+input[type=range]::-moz-range-track { height: 8px; background: var(--t); }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 12px; height: 26px; margin-top: -9px; background: var(--ink); border-radius: 2px; border: 0; }
+input[type=range]::-moz-range-thumb { width: 12px; height: 26px; background: var(--ink); border-radius: 2px; border: 0; }
+.btn { border: 1px solid var(--axis); background: none; border-radius: 3px; padding: 9px 16px; cursor: pointer; transition: background .15s; }
+.btn:hover { background: var(--blood); border-color: var(--blood); }
+.btn.small { padding: 4px 11px; font-size: 14px; }
+.btn.primary { background: var(--blood-hi); border-color: var(--blood-hi); color: #fff; }
+dialog { border: 1px solid var(--blood); border-radius: 3px; background: var(--surface); color: var(--ink); padding: 24px; width: min(420px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgba(0,0,0,.75); }
+dialog p { margin: 8px 0 22px; color: var(--ink-2); }
+dialog div { display: flex; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 1180px) {
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .controls { display: block; columns: 300px; column-gap: 10px; margin-bottom: -10px; }
+  .controls .group { break-inside: avoid; margin-bottom: 10px; }
+  .side { order: -1; }
+}
+@media (max-width: 720px) {
+  .top, .charts, .below { grid-template-columns: minmax(0, 1fr); }
+  .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg button { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="banner" id="offline" role="alert" hidden><div class="wrap">Sanguine has stopped receiving readings. Close it and open it again.</div></div>
+
+<section class="heat" id="heat" aria-label="Current readings">
+  <div class="wrap">
+    <header><h1>Sanguine</h1><span class="soft" id="machine"></span></header>
+    <div class="top">
+      <div><div class="soft" id="herolabel">Temperature</div><div class="big"><span id="cpu">–</span><sup>°C</sup></div><div class="status" id="cpustate"></div></div>
+      <div class="figs" id="figs"></div>
+    </div>
+    <div class="scale" id="scale" aria-hidden="true"></div>
+  </div>
+</section>
+
+  <div class="wrap cols">
+    <main>
+      <div class="bar">
+        <h2>History</h2>
+        <div class="seg" id="range" role="group" aria-label="Time range"></div>
+        <div class="seg" id="view" role="group" aria-label="Show history as"></div>
+      </div>
+      <div class="charts" id="charts"></div>
+      <div class="below">
+        <section class="card"><h3>CPU cores</h3><p class="muted">Use of each core's threads</p><div class="cores" id="cores"></div></section>
+        <section class="card"><h3>Memory and storage</h3><div id="meters"></div></section>
+        <section class="card"><h3>Busiest processes</h3><p class="muted">100% is one full CPU thread</p><table id="procs"></table><p class="err" id="procerr" role="alert"></p></section>
+        <section class="card"><h3>Details</h3><dl id="details"></dl></section>
+      </div>
+    </main>
+    <aside class="side" aria-label="Controls">
+      <div class="bar"><h2>Controls</h2><button class="btn small" id="reset">Reset cooling and performance</button></div>
+      <div class="controls" id="controls"></div>
+    </aside>
+  </div>
+<dialog id="ask"><h2 id="askt"></h2><p id="askb"></p><div><button class="btn" id="askn">Cancel</button><button class="btn primary" id="asky"></button></div></dialog>
+
+<script>
+"use strict";
+const TOKEN = "__TOKEN__";
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in n ? n[k] = v : n.setAttribute(k, v);
+  n.append(...kids.filter(k => k != null));
+  return n;
+};
+const NS = "http://www.w3.org/2000/svg";
+const sv = (tag, at = {}, text) => {
+  const n = document.createElementNS(NS, tag);
+  for (const k in at) n.setAttribute(k, at[k]);
+  if (text != null) n.textContent = text;
+  return n;
+};
+const fmt = (v, d = 0) => v == null ? "–" : v.toLocaleString("en", { minimumFractionDigits: d, maximumFractionDigits: d });
+const gib = b => fmt(b / 2 ** 30, b < 2 ** 30 * 100 ? 1 : 0);
+const rate = b => b == null ? "–" : b >= 1e6 ? fmt(b / 1e6, 1) + " MB/s" : fmt(b / 1e3) + " kB/s";
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET",
+    headers: { "X-Sanguine-Token": TOKEN, ...(body && { "Content-Type": "application/json" }) },
+    body: body && JSON.stringify(body) });
+  if (r.status === 403) location.reload(); // the server restarted and issued a new token
+  const j = await r.json();
+  if (!r.ok) throw Object.assign(new Error(j.error || "Request failed"), { controls: j.controls });
+  return j;
+}
+function ask(title, body, yes) {
+  $("askt").textContent = title; $("askb").textContent = body; $("asky").textContent = yes;
+  $("ask").showModal();
+  return new Promise(done => {
+    const end = v => { $("ask").close(); done(v); };
+    $("asky").onclick = () => end(true);
+    $("askn").onclick = () => end(false);
+    $("ask").oncancel = () => done(false);
+  });
+}
+
+/* ---------- Controls ---------- */
+const GROUPS = [
+  ["Speed limits", [
+    { id: "turbo", label: "CPU turbo", hint: "Off holds the CPU at its base clock. Much cooler, slower.", type: "switch" },
+    { id: "cpu_cap", label: "CPU speed cap", hint: "Windows \u201cmaximum processor state\u201d.", type: "range", min: 40, max: 100, step: 5, unit: "%" },
+  ]],
+  ["Power modes", [
+    { id: "power_mode", label: "Windows power mode", hint: "The same setting as Settings, System, Power.", type: "seg", opts: [["efficiency", "Efficiency"], ["balanced", "Balanced"], ["performance", "Performance"]] },
+  ]],
+];
+const DEFAULTS = [["power_mode", "balanced"], ["turbo", true], ["cpu_cap", 100]];
+const rows = {};
+const fillTo = i => i.style.setProperty("--p", 100 * (i.value - i.min) / (i.max - i.min) + "%");
+let pending = 0;
+
+function buildControls() {
+  for (const [title, items] of GROUPS) {
+    const g = el("section", { className: "card group" }, el("h3", {}, title));
+    for (const c of items) {
+      const text = el("div", {}, el("div", { id: "l-" + c.id }, c.label), c.hint && el("div", { className: "hint" }, c.hint));
+      const err = el("div", { className: "err", role: "alert", hidden: true });
+      const row = el("div", { className: "row" }), line = el("div", { className: "line" }, text);
+      const r = rows[c.id] = { c, row, err };
+      row.append(line);
+      if (c.type === "switch") {
+        r.input = el("input", { type: "checkbox", className: "switch", role: "switch", "aria-labelledby": "l-" + c.id });
+        r.input.onchange = async () => {
+          const v = r.input.checked;
+          if (!v && c.off && !await ask(...c.off)) { r.input.checked = true; return; }
+          change(c.id, v);
+        };
+        line.append(r.input);
+      } else if (c.type === "seg") {
+        r.btns = c.opts.map(([v, t]) => el("button", { type: "button", onclick: () => change(c.id, v) }, t));
+        row.append(el("div", { className: "seg", role: "group", "aria-labelledby": "l-" + c.id }, ...r.btns));
+      } else {
+        r.out = el("b", { className: "num" });
+        r.input = el("input", { type: "range", min: c.min, max: c.max, step: c.step, "aria-labelledby": "l-" + c.id });
+        r.input.oninput = () => { r.drag = true; r.out.textContent = r.input.value + c.unit; fillTo(r.input); };
+        r.input.onchange = () => { r.drag = false; change(c.id, +r.input.value); };
+        line.append(r.out); row.append(r.input);
+      }
+      row.append(err); g.append(row);
+    }
+    $("controls").append(g);
+  }
+}
+function showControls(s) {
+  for (const id in rows) {
+    const r = rows[id], v = s[id], na = v == null;
+    if (r.busy) continue;
+    if (r.c.type === "switch") { if (!$("ask").open) r.input.checked = !!v; r.input.disabled = na; }
+    else if (r.c.type === "seg") r.btns.forEach((b, i) => { b.setAttribute("aria-pressed", r.c.opts[i][0] === v); b.disabled = na; });
+    else if (!r.drag) { r.input.value = v ?? r.c.max; fillTo(r.input); r.input.disabled = na; r.out.textContent = na ? "–" : v + r.c.unit; }
+  }
+}
+async function change(id, value) {
+  const r = rows[id], parts = r.btns || [r.input];
+  r.busy = true; pending++; r.row.classList.add("busy"); r.err.hidden = true;
+  parts.forEach(p => p.disabled = true);
+  let s;
+  try { s = (await api("/api/set", { name: id, value })).controls; }
+  catch (e) { s = e.controls; r.err.textContent = "Not changed: " + e.message + "."; r.err.hidden = false; }
+  r.busy = false; pending--; r.row.classList.remove("busy");
+  parts.forEach(p => p.disabled = false);
+  if (s) showControls(s);
+}
+$("reset").onclick = async () => {
+  if (!await ask("Reset cooling and performance?", "Turns turbo on, removes the CPU speed cap and selects the Balanced power mode.", "Reset")) return;
+  $("reset").disabled = true;
+  for (const [id, v] of DEFAULTS) await change(id, v);
+  $("reset").disabled = false;
+};
+
+/* ---------- Charts ---------- */
+const CHARTS = [
+  { title: "Temperature", unit: "\u00b0C", s: [["cpu_temp", "CPU", "--cpu"], ["gpu_temp", "GPU", "--gpu"], ["ssd_temp", "SSD", "--ssd"]], min: 20, max: 110 },
+  { title: "Processor use", unit: "%", s: [["cpu_use", "CPU", "--cpu"], ["gpu_use", "GPU", "--gpu"]], min: 0, max: 100 },
+  { title: "GPU fan", unit: "%", s: [["fan", "GPU fan", "--fan"]], min: 0, max: 100 },
+  { title: "CPU clock", unit: "GHz", d: 2, s: [["clock", "Average of all threads", "--cpu"]], min: 0, floor: 4 },
+  { title: "Network", unit: "MB/s", d: 2, k: 1e-6, s: [["down", "Download", "--down"], ["up", "Upload", "--up"]], min: 0, floor: .2 },
+  { title: "Power", unit: "W", s: [["cpu_w", "CPU", "--cpu"], ["gpu_w", "GPU", "--gpu"]], min: 0, floor: 20, optional: true },
+];
+let F = {}, points = [], latest = {}, range = 300, table = false, cross = null;
+
+function choose(box, opts, get, set) {
+  const bs = opts.map(([v, t]) => el("button", { type: "button", onclick: () => { set(v); paint(); drawAll(); } }, t));
+  const paint = () => bs.forEach((b, i) => b.setAttribute("aria-pressed", opts[i][0] === get()));
+  $(box).append(...bs); paint();
+}
+function buildCharts() {
+  for (const c of CHARTS) {
+    c.legend = el("div", { className: "legend" }); c.body = el("div");
+    c.card = el("section", { className: "card", hidden: !!c.optional }, el("h3", {}, `${c.title} (${c.unit})`), c.legend, c.body);
+    $("charts").append(c.card);
+  }
+}
+function windowed() {
+  const end = points.length ? points.at(-1)[0] : Date.now() / 1000, from = end - range;
+  const step = range / 150, out = [];
+  let cur = null;
+  for (const p of points) {
+    if (p[0] < from) continue;
+    const b = Math.floor(p[0] / step);
+    if (!cur || cur.b !== b) out.push(cur = { b, rows: [] });
+    cur.rows.push(p);
+  }
+  return { from, end, step, data: out.map(({ rows }) => rows[0].map((_, i) => {
+    const v = rows.map(r => r[i]).filter(x => x != null);
+    return v.length ? v.reduce((a, x) => a + x, 0) / v.length : null;
+  })) };
+}
+function ticks(lo, hi) {
+  const raw = (hi - lo) / 4, m = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(x => x * m).find(x => x >= raw * .99);
+  const t = []; for (let v = Math.ceil(lo / step) * step; v <= hi + step * .01; v += step) t.push(+v.toFixed(6));
+  return { t, step };
+}
+function drawAll() {
+  const w = windowed();
+  for (const c of CHARTS) {
+    if (c.optional) c.card.hidden = !points.some(p => c.s.some(s => p[F[s[0]]] != null));
+    if (c.card.hidden) continue;
+    c.legend.replaceChildren(...c.s.map(([f, name, col]) => {
+      const last = points.length ? points.at(-1)[F[f]] : null;
+      return el("span", {}, el("i", { className: "key", style: `background:var(${col})` }), name + " ", el("b", {}, fmt(last == null ? null : last * (c.k || 1), c.d)));
+    }));
+    if (table) drawTable(c, w); else drawChart(c, w);
+  }
+}
+function drawTable(c, w) {
+  const top = c.body.firstChild?.scrollTop || 0, every = Math.max(1, Math.ceil(w.data.length / 30));
+  const list = w.data.filter((_, i) => (w.data.length - 1 - i) % every === 0).reverse();
+  const ref = c.ref && c.ref();
+  c.body.replaceChildren(el("div", { className: "scroll", tabIndex: 0 },
+    ref ? el("p", { className: "muted" }, ref[1]) : null,
+    el("table", {},
+      el("tr", {}, el("th", {}, "Time"), ...c.s.map(s => el("th", { className: "r" }, s[1]))),
+      ...list.map(p => el("tr", {}, el("td", { className: "num" }, clock(p[0])), ...c.s.map(s => el("td", { className: "r" }, fmt(p[F[s[0]]] == null ? null : p[F[s[0]]] * (c.k || 1), c.d))))))));
+  c.body.firstChild.scrollTop = top;
+}
+function drawChart(c, w) {
+  let box = c.body.querySelector(".plot");
+  if (!box) {
+    box = el("div", { className: "plot" });
+    c.svg = sv("svg", { tabindex: 0, role: "img", "aria-label": `${c.title} over time. Use the arrow keys to read values, or switch to Table.` });
+    c.tip = el("div", { className: "tip", hidden: true });
+    box.append(c.svg, c.tip); c.body.replaceChildren(box);
+    c.svg.onpointermove = e => { const r = c.svg.getBoundingClientRect(); cross = { c, t: c.inv(e.clientX - r.left) }; drawCross(c); };
+    c.svg.onpointerleave = c.svg.onblur = () => { cross = null; drawCross(c); };
+    c.svg.onfocus = () => { if (!cross && c.w.data.length && c.svg.matches(":focus-visible")) { cross = { c, t: c.w.end }; drawCross(c); } };
+    c.svg.onkeydown = e => {
+      const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!d || !c.w.data.length) return;
+      e.preventDefault();
+      cross = { c, t: Math.min(c.w.end, Math.max(c.w.data[0][0], (cross ? cross.t : c.w.end) + d * c.w.step)) };
+      drawCross(c);
+    };
+  }
+  const W = box.clientWidth || 400, H = box.clientHeight || 176, L = 44, R = 8, T = 8, B = 20, k = c.k || 1;
+  let hi = c.max ?? 0;
+  if (c.max == null) {
+    for (const p of w.data) for (const s of c.s) hi = Math.max(hi, (p[F[s[0]]] || 0) * k);
+    hi = Math.max(hi * 1.08, c.floor);
+    const { step } = ticks(c.min, hi); hi = Math.ceil(hi / step) * step;
+  }
+  const x = t => L + (t - w.from) / range * (W - L - R), y = v => T + (1 - (v - c.min) / (hi - c.min)) * (H - T - B);
+  c.inv = px => w.from + (px - L) / (W - L - R) * range;
+  Object.assign(c, { w, x, y, W, H, T, B });
+  c.svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const kids = [], { t: yt, step } = ticks(c.min, hi);
+  for (const v of yt) {
+    kids.push(sv("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: `var(${v === c.min ? "--axis" : "--line"})` }),
+      sv("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, fmt(v, step < .1 ? 2 : step < 1 ? 1 : 0)));
+  }
+  const n = { 300: 5, 900: 3, 3600: 4 }[range];
+  for (let i = 0; i <= n; i++) {
+    if (n === 5 && i === 1 && W < 420) continue; // too tight beside the first label
+    const ago = Math.round(range * (1 - i / n) / 60);
+    kids.push(sv("text", { x: x(w.from + range * i / n), y: H - 4, "text-anchor": i === 0 ? "start" : i === n ? "end" : "middle" }, i === n ? "Now" : `−${ago} min`));
+  }
+  const ref = c.ref && c.ref();
+  if (ref) kids.push(sv("line", { x1: L, x2: W - R, y1: y(ref[0]), y2: y(ref[0]), stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }),
+    sv("text", { x: W - R, y: y(ref[0]) - 5, "text-anchor": "end" }, ref[1]));
+  for (const [f, , col] of c.s) {
+    let d = "", prev = null, end = null;
+    for (const p of w.data) {
+      const v = p[F[f]];
+      if (v == null) { prev = null; continue; }
+      const Y = y(Math.min(hi, Math.max(c.min, v * k)));
+      d += (prev && p[0] - prev < w.step * 3 + 6 ? "L" : "M") + x(p[0]).toFixed(1) + " " + Y.toFixed(1);
+      prev = p[0]; end = [x(p[0]), Y];
+    }
+    if (d && c.s.length === 1 && !w.data.some(p => p[F[f]] == null)) kids.push(sv("path", { d: `${d.replace(/(?!^)M/g, "L")}L${end[0].toFixed(1)} ${H - B}L${x(w.data[0][0]).toFixed(1)} ${H - B}Z`, fill: `var(${col})`, opacity: .1 }));
+    if (d) kids.push(sv("path", { d, fill: "none", stroke: `var(${col})`, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    if (end) kids.push(sv("circle", { cx: end[0], cy: end[1], r: 4, fill: `var(${col})`, stroke: "var(--surface)", "stroke-width": 2 }));
+  }
+  if (!w.data.length) kids.push(sv("text", { x: W / 2, y: H / 2, "text-anchor": "middle" }, "Collecting readings"));
+  c.cross = sv("line", { y1: T, y2: H - B, stroke: "var(--axis)", visibility: "hidden" });
+  kids.push(c.cross);
+  c.svg.replaceChildren(...kids);
+  drawCross(c);
+}
+function drawCross(c) {
+  if (!cross || cross.c !== c || !c.w.data.length) { c.tip.hidden = true; c.cross.setAttribute("visibility", "hidden"); return; }
+  const p = c.w.data.reduce((a, b) => Math.abs(b[0] - cross.t) < Math.abs(a[0] - cross.t) ? b : a);
+  const X = c.x(p[0]);
+  c.cross.setAttribute("x1", X); c.cross.setAttribute("x2", X); c.cross.setAttribute("visibility", "visible");
+  const ref = c.ref && c.ref();
+  c.tip.replaceChildren(el("div", { className: "muted" }, clock(p[0])), ...c.s.map(([f, name, col]) =>
+    el("div", {}, el("i", { className: "key", style: `background:var(${col})` }), el("b", {}, fmt(p[F[f]] == null ? null : p[F[f]] * (c.k || 1), c.d) + " " + c.unit), el("span", { className: "muted" }, name))),
+    ref ? el("div", { className: "muted" }, ref[1]) : "");
+  c.tip.hidden = false;
+  const w = c.tip.offsetWidth;
+  c.tip.style.left = (X + 12 + w > c.W ? Math.max(0, X - 12 - w) : X + 12) + "px";
+}
+
+/* ---------- Current readings ---------- */
+const ICON = { // [disc, glyph colour, glyph]; bone, not red, so it reads on the red band
+  good: ["none", "#f4ebe8", "M3.6 7.4l2.4 2.4L10.400 4.8"], warn: ["#fbb315", "#000", "M7 3v5M7 10.800v.2"], crit: ["#f4ebe8", "#8f0b18", "M4.300 4.300l5.400 5.400M9.700 4.300l-5.400 5.400"] };
+function status(kind, text) {
+  const s = sv("svg", { viewBox: "0 0 14 14", "aria-hidden": "true" }), [disc, glyph, d] = ICON[kind];
+  s.append(sv("circle", { cx: 7, cy: 7, r: 6.3, fill: disc, stroke: disc === "none" ? glyph : disc, "stroke-width": 1.2 }),
+    sv("path", { d, stroke: glyph, "stroke-width": 1.8, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  return el("span", { className: "status" }, s, text);
+}
+function heat(t) {
+  if (t == null) return "";
+  if (t >= 90) return status("crit", "Very hot");
+  return t >= 80 ? status("warn", "Hot") : status("good", "Normal");
+}
+const LO = 30, HI = 100, at = t => Math.min(100, Math.max(0, 100 * (t - LO) / (HI - LO)));
+const scale = {};
+function buildScale() {
+  const box = $("scale"), rail = el("div", { className: "rail" });
+  rail.append(scale.fill = el("div", { className: "fill" })); box.append(rail);
+  for (let t = LO + 10; t < HI; t += 10) box.append(el("i", { className: "tick", style: `left:${at(t)}%` }));
+  box.append(el("span", { className: "end", style: "left:0" }, LO + "\u00b0C"), el("span", { className: "end", style: "right:0" }, HI + "\u00b0C"));
+  for (const k of ["a", "b"]) box.append(scale[k] = el("i", { className: "mark" }), scale[k + "t"] = el("span", { className: "tag" }));
+}
+function showScale(hero, marks) {
+  scale.fill.style.width = at(hero ?? LO) + "%";
+  const near = marks.length === 2 && Math.abs(at(marks[0][1]) - at(marks[1][1])) < 18;
+  ["a", "b"].forEach((k, i) => {
+    const m = scale[k], l = scale[k + "t"];
+    m.hidden = l.hidden = !marks[i];
+    if (!marks[i]) return;
+    const [name, t] = marks[i], other = near ? marks[1 - i][1] : null;
+    m.style.left = l.style.left = at(t) + "%";
+    l.textContent = `${name} ${fmt(t)}\u00b0`;
+    l.className = "tag" + (near ? (t < other || (t === other && i === 1) ? " left" : " right") : at(t) > 92 ? " left" : at(t) < 8 ? " right" : "");
+  });
+}
+const short = name => (name || "").replace(/\(R\)|\(TM\)|@.*|NVIDIA GeForce|\d+-Core Processor|Laptop GPU|\d+th Gen/g, "").replace(/\s+/g, " ").trim();
+function showNow(s) {
+  const n = s.latest, fig = (label, val, sub) => el("div", {}, el("div", { className: "soft" }, label), el("div", { className: "val" }, val), el("div", { className: "sub" }, sub));
+  const cpuKnown = n.cpu_temp != null, hero = cpuKnown ? n.cpu_temp : n.gpu_temp;
+  const h = Math.min(1, Math.max(0, ((hero ?? 40) - 45) / 50)), mix = (a, b) => Math.round(a + (b - a) * h);
+  $("heat").style.backgroundColor = `rgb(${mix(18, 143)},${mix(6, 11)},${mix(8, 24)})`;
+  $("herolabel").textContent = cpuKnown ? "CPU temperature" : "GPU temperature";
+  $("cpu").textContent = fmt(hero);
+  $("cpustate").replaceChildren(heat(hero));
+  showScale(hero, [cpuKnown && ["GPU", n.gpu_temp], ["SSD", n.ssd_temp]].filter(m => m && m[1] != null));
+  $("figs").replaceChildren(
+    cpuKnown ? fig("GPU temperature", fmt(n.gpu_temp) + "\u00b0C", heat(n.gpu_temp))
+             : fig("SSD temperature", fmt(n.ssd_temp) + "\u00b0C", heat(n.ssd_temp)),
+    fig("GPU fan", fmt(n.fan) + "%", n.fans.length ? `Case and CPU: ${n.fans.map(f => fmt(f)).join(" / ")} RPM` : "of full speed"),
+    fig("Disk", fmt(100 * n.disk[0] / n.disk[1]) + "%", `${gib(n.disk[1] - n.disk[0])} GiB free`),
+    fig("CPU use", fmt(n.cpu_use) + "%", `${fmt(n.clock, 1)} GHz` + (n.cpu_w == null ? "" : `, ${fmt(n.cpu_w)} W`)),
+    fig("GPU use", fmt(n.gpu_use) + "%", `${fmt(n.gpu_clock)} MHz` + (n.gpu_w == null ? "" : `, ${fmt(n.gpu_w)} W`)),
+    fig("Memory", fmt(100 * n.mem[0] / n.mem[1]) + "%", `${gib(n.mem[0])} of ${gib(n.mem[1])} GiB`));
+
+  $("machine").textContent = [s.model, short(s.cpu_name), short(n.gpu_name)].filter(Boolean).join(" \u00b7 ");
+
+  // Windows lists the two threads of a core next to each other.
+  const th = n.threads || [], per = s.cores ? Math.max(1, Math.round(th.length / s.cores)) : 1;
+  $("cores").replaceChildren(...Array.from({ length: Math.ceil(th.length / per) }, (_, i) => {
+    const own = th.slice(i * per, (i + 1) * per);
+    return el("div", { className: "core", title: `Core ${i}: ${own.map(v => fmt(v) + "%").join(" and ")}` },
+      el("div", { className: "pair" }, ...own.map(v => el("i", { style: `height:${v}%` }))), el("p", { className: "num" }, i));
+  }));
+
+  const meter = (name, pair) => {
+    if (!pair || !pair[1]) return null;
+    const pc = 100 * pair[0] / pair[1];
+    return el("div", { className: "meter" }, el("div", { className: "cap" }, el("span", {}, name, pc >= 90 ? el("span", {}, " ", status("warn", "Nearly full")) : null), el("span", { className: "num muted" }, `${gib(pair[0])} of ${gib(pair[1])} GiB`)),
+      el("div", { className: "track", role: "meter", "aria-label": name, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(pc) }, el("i", { style: `width:${pc}%;${pc >= 90 ? "background:var(--warn)" : ""}` })));
+  };
+  $("meters").replaceChildren(...[meter("Memory", n.mem), meter("Page file", n.swap), meter("GPU memory", n.vram), meter("System drive", n.disk)].filter(Boolean));
+
+  const up = n.uptime, link = s.link, dd = [
+    ["CPU temperature", cpuKnown ? fmt(n.cpu_temp) + "\u00b0C" : "Needs LibreHardwareMonitor"],
+    ["Firmware thermal zones", n.zones.length ? n.zones.map(([z, t]) => `${z} ${t}\u00b0`).join(" / ") : "\u2013"],
+    ["Network adapter", link.iface || "Not connected"],
+    ["Link speed", link.rate == null ? "\u2013" : `${fmt(link.rate)} Mbit/s`],
+    ...(link.signal == null ? [] : [["Wi-Fi signal", `${link.signal}% (${link.signal >= 70 ? "strong" : link.signal >= 45 ? "fair" : "weak"})`]]),
+    ["Router response", link.ping == null ? "\u2013" : `${fmt(link.ping)} ms`],
+    ["Disk read / write", `${rate(n.disk_read)} / ${rate(n.disk_write)}`],
+    ...(n.battery == null ? [] : [["Battery", `${n.battery}%, ${n.plugged_in ? "plugged in" : "on battery"}`]]),
+    ["Uptime", `${up >= 86400 ? Math.floor(up / 86400) + " d " : ""}${Math.floor(up % 86400 / 3600)} h ${Math.floor(up % 3600 / 60)} min`]];
+  $("details").replaceChildren(...dd.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+
+  if (!$("procs").contains(document.activeElement) && !$("ask").open) $("procs").replaceChildren(
+    el("tr", {}, el("th", {}, "Name"), el("th", { className: "r" }, "CPU"), el("th", { className: "r" }, "Memory"), el("th", { "aria-label": "Actions" })),
+    ...s.procs.map(p => el("tr", {}, el("td", { className: "name", title: `${p.name} (process ${p.pid})` }, p.name), el("td", { className: "r" }, fmt(p.cpu) + "%"), el("td", { className: "r" }, gib(p.mem) + " GiB"),
+      el("td", { className: "r" }, p.mine ? el("button", { className: "btn small", "aria-label": "Stop " + p.name, onclick: () => stop(p) }, "Stop") : ""))));
+}
+async function stop(p) {
+  document.activeElement.blur();
+  if (!await ask(`Stop ${p.name}?`, "Its windows will be asked to close. A background process is ended at once. Anything unsaved may be lost.", "Stop")) return;
+  $("procerr").textContent = "";
+  try { await api("/api/stop", { pid: p.pid, started: p.started }); }
+  catch (e) { $("procerr").textContent = `${p.name} wasn't stopped: ${e.message}.`; }
+}
+
+/* ---------- Loop ---------- */
+let fails = 0;
+async function tick() {
+  if (!document.hidden) {
+    try {
+      const busyBefore = pending;
+      const s = await api("/api/state?since=" + (points.length ? points.at(-1)[0] : 0));
+      fails = 0;
+      s.fields.forEach((f, i) => F[f] = i);
+      points = points.concat(s.points).slice(-1800); latest = s.latest;
+      if (latest.t) { showNow(s); drawAll(); }
+      if (!pending && !busyBefore && Object.keys(s.controls).length) showControls(s.controls);
+    } catch (e) { fails++; console.error(e); }
+    $("offline").hidden = fails < 3;
+  }
+  setTimeout(tick, 2000);
+}
+choose("range", [[300, "5 min"], [900, "15 min"], [3600, "1 hour"]], () => range, v => range = v);
+choose("view", [[false, "Charts"], [true, "Table"]], () => table, v => { table = v; CHARTS.forEach(c => c.body.replaceChildren()); });
+buildScale(); buildControls(); showControls({}); buildCharts(); tick();
+addEventListener("resize", () => latest.t && drawAll());
+</script>
+</body>
+</html>

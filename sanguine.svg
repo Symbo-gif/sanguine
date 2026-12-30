@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d090c"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <linearGradient id="blood" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#d81f31"/><stop offset="1" stop-color="#7d0713"/></linearGradient>
+    <clipPath id="drop"><path d="M128 28C108 72 58 106 58 156a70 70 0 0 0 140 0C198 106 148 72 128 28Z"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#tile)"/>
+  <rect x="10" y="10" width="236" height="236" rx="50" fill="none" stroke="#5a0b15" stroke-width="4"/>
+  <g clip-path="url(#drop)">
+    <rect x="50" y="20" width="156" height="212" fill="url(#blood)"/>
+    <path d="M128 28C108 72 58 106 58 156c0 18 6 34 18 47C78 140 122 104 128 28Z" fill="#fff" opacity=".1"/>
+    <path d="M44 160H92L108 124L130 198L148 146L156 160H212" fill="none" stroke="#f4ebe8" stroke-width="13" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>
