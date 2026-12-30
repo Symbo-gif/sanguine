@@ -38,14 +38,22 @@ moving it). To remove it: `install.ps1 -Remove`, then delete the folder.
 Windows does not let a normal program read the processor's temperature. Without extra help,
 Sanguine shows the GPU temperature as its headline and leaves CPU temperature blank.
 
-To add it, run [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
-as administrator and turn on **Options > Remote Web Server > Run** (port 8085). Sanguine picks it up
-within a few seconds and shows CPU temperature, CPU power and any fan speeds it reports. It needs
-a kernel driver, so read its notes and decide for yourself. Its web server is reachable from your
-network unless your firewall blocks it.
+To add it, install
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (this also
+installs its PawnIO kernel driver):
 
-This route is covered by a parser test but has not yet been tried against a live
-LibreHardwareMonitor.
+```powershell
+winget install --id LibreHardwareMonitor.LibreHardwareMonitor -e
+```
+
+Run it as administrator and turn on **Options > Remote Web Server > Run** (port 8085). Sanguine
+picks it up within a few seconds and shows CPU temperature, CPU power and fan speeds. It has to
+stay running for those readings.
+
+Version 0.9.6 cannot limit its web server to your own PC, so check that your firewall blocks
+inbound connections to port 8085.
+
+Tested with 0.9.6 on the HP OMEN 16L below.
 
 ## Limits
 
