@@ -9,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import hardware  # noqa: E402
 import server  # noqa: E402
 
 
@@ -20,18 +21,36 @@ class Parsing(unittest.TestCase):
     def test_gpu_error_text(self):
         self.assertIsNone(server.parse_gpu("NVIDIA-SMI has failed"))
 
-    def test_librehardwaremonitor_tree(self):
-        def sensor(sid, kind, text, value):
-            return {"SensorId": sid, "Type": kind, "Text": text, "Value": value}
-        tree = {"Children": [
-            sensor("/amdcpu/0/temperature/2", "Temperature", "Core (Tctl/Tdie)", "51,5 °C"),
-            sensor("/amdcpu/0/power/0", "Power", "Package", "33.0 W"),
-            sensor("/lpc/it8/fan/0", "Fan", "Fan #1", "1200 RPM"),
-            sensor("/gpu-nvidia/0/fan/1", "Fan", "GPU Fan", "900 RPM")]}
-        self.assertEqual(server.parse_lhm(tree), {"cpu_temp": 51.5, "cpu_w": 33.0, "fans": [1200]})
 
-    def test_empty_tree(self):
-        self.assertEqual(server.parse_lhm({}), {"cpu_temp": None, "cpu_w": None, "fans": []})
+class Hardware(unittest.TestCase):
+    HW = {"fan_max": False, "gpu": {"power": 115, "clock_cap": 0}, "nic": {"*EEE": False},
+          "adapters": [{"name": "Wi-Fi", "enabled": True}],
+          "fans": [{"id": "/lpc/x/0/control/0", "name": "CPU fan", "manual": None},
+                   {"id": "/gpu-nvidia/0/control/1", "name": "GPU fan", "manual": 70}],
+          "sensors": [
+              ["CPU", "/amdcpu/0/temperature/2", "Temperature", "Core (Tctl/Tdie)", 51.5, 40, 60],
+              ["CPU", "/amdcpu/0/power/0", "Power", "Package", 33.0, 10, 80],
+              ["CPU", "/amdcpu/0/voltage/2", "Voltage", "Core #1 VID", 0.6, 0.5, 1.2],
+              ["CPU", "/amdcpu/0/voltage/3", "Voltage", "Core #2 VID", 1.1, 0.5, 1.2],
+              ["RAM", "/memory/dimm/0/temperature/0", "Temperature", "DIMM #0", 39.5, 30, 40],
+              ["RAM", "/memory/dimm/0/temperature/5", "Temperature", "Thermal Sensor Critical High Limit", 85, 85, 85],
+              ["Board", "/lpc/x/0/fan/0", "Fan", "Fan #1", 1063.2, 900, 2500],
+              ["Board", "/lpc/x/0/fan/1", "Fan", "Fan #2", 0, 0, 0],
+              ["GPU", "/gpu-nvidia/0/fan/1", "Fan", "GPU Fan", 1128, 0, 2700],
+              ["GPU", "/gpu-nvidia/0/temperature/2", "Temperature", "GPU Hot Spot", None, None, None]]}
+
+    def test_vitals(self):
+        v = hardware.vitals(self.HW)
+        self.assertEqual((v["cpu_temp"], v["cpu_w"], v["cpu_v"], v["ram_temp"], v["gpu_hot"]),
+                         (51.5, 33.0, 1.1, 39.5, None))
+        self.assertEqual(v["fans"], [["CPU fan", 1063, False], ["GPU fan", 1128, True]])
+
+    def test_controls_are_all_routed_to_the_helper(self):
+        c = hardware.controls(self.HW)
+        self.assertEqual(c["fan:/lpc/x/0/control/0"], "auto")
+        self.assertEqual(c["fan:/gpu-nvidia/0/control/1"], 70)
+        self.assertTrue(all(hardware.owns(name) for name in c))
+        self.assertFalse(hardware.owns("turbo") or hardware.owns("bluetooth"))
 
 
 class Settings(unittest.TestCase):

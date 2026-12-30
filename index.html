@@ -75,6 +75,7 @@ th { text-align: left; font-weight: 400; color: var(--ink-2); padding: 5px 8px 5
 td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); }
 th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; }
 th:last-child, td:last-child { padding-right: 0; }
+.sgrid td.r { white-space: nowrap; }
 .scroll { height: 176px; overflow: auto; padding-right: 12px; scrollbar-color: var(--blood) transparent; scrollbar-width: thin; }
 
 .meter { margin-top: 14px; }
@@ -120,6 +121,18 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 26px; background: var
 .btn { border: 1px solid var(--axis); background: none; border-radius: 3px; padding: 9px 16px; cursor: pointer; transition: background .15s; }
 .btn:hover { background: var(--blood); border-color: var(--blood); }
 .btn.small { padding: 4px 11px; font-size: 14px; }
+.btn[aria-pressed=true] { background: var(--blood); border-color: var(--blood); color: #fff; }
+.profiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.fanline { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.fanline input { margin: 0; }
+.note { background: var(--raised); border-left: 3px solid var(--warn); padding: 12px 14px; margin-bottom: 10px; font-size: 14px; }
+.sensors { padding-bottom: 56px; }
+.sensors input[type=search] { background: var(--raised); border: 1px solid var(--axis); border-radius: 3px; padding: 7px 12px; width: min(260px, 100%); }
+.sgrid { columns: 380px; column-gap: 10px; }
+.sgrid details { break-inside: avoid; margin-bottom: 10px; }
+.sgrid summary { cursor: pointer; font: 600 17px/1.25 var(--num); }
+.sgrid summary span { font: 14px "Segoe UI", sans-serif; color: var(--ink-2); margin-left: 6px; }
+.sgrid tr.kind th { color: var(--ink); font-weight: 600; padding-top: 14px; }
 .btn.primary { background: var(--blood-hi); border-color: var(--blood-hi); color: #fff; }
 dialog { border: 1px solid var(--blood); border-radius: 3px; background: var(--surface); color: var(--ink); padding: 24px; width: min(420px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgba(0,0,0,.75); }
@@ -174,6 +187,11 @@ dialog div { display: flex; justify-content: flex-end; gap: 8px; }
       <div class="controls" id="controls"></div>
     </aside>
   </div>
+  <section class="wrap sensors" id="sensors" aria-label="All sensors" hidden>
+    <div class="bar"><h2>All sensors</h2><input type="search" id="sfilter" placeholder="Filter, e.g. voltage" aria-label="Filter sensors"></div>
+    <p class="muted" style="margin-bottom:14px">Everything the hardware reports, with the lowest and highest since the helper started. Names come from the chips: "Voltage #1" and similar are channels the board maker left unlabelled and may need scaling, so watch how they change rather than the exact figure.</p>
+    <div class="sgrid" id="sgrid"></div>
+  </section>
 <dialog id="ask"><h2 id="askt"></h2><p id="askb"></p><div><button class="btn" id="askn">Cancel</button><button class="btn primary" id="asky"></button></div></dialog>
 
 <script>
@@ -219,23 +237,70 @@ function ask(title, body, yes) {
 }
 
 /* ---------- Controls ---------- */
-const GROUPS = [
-  ["Speed limits", [
+const NIC = [
+  ["*EEE", "Energy-Efficient Ethernet", "Saves a little power. Can add lag."],
+  ["EnableGreenEthernet", "Green Ethernet", "Lowers power on short or idle cables."],
+  ["PowerSavingMode", "Network card power saving", "Off keeps the card fully awake."],
+  ["*InterruptModeration", "Interrupt moderation", "Off cuts latency slightly. Uses more CPU."],
+  ["*FlowControl", "Flow control", "Off can help when one device slows the rest."],
+  ["*WakeOnMagicPacket", "Wake on LAN", "Lets another device wake this PC."],
+];
+function groups(s) {
+  const hw = s.hw, g = hw.gpu || {}, out = [];
+  if (s.helper) {
+    if (hw.fans.length) out.push(["Cooling", [
+      { id: "fan_max", label: "Max fans", hint: "Every fan at full speed. Loud.", type: "switch" },
+      ...hw.fans.map(f => ({ id: "fan:" + f.id, label: f.name, type: "fan", min: 30, max: 100, step: 5 })),
+    ]]);
+    const card = [];
+    if (g.power_min && g.power_max > g.power_min) card.push({ id: "gpu_power", label: "GPU power limit", hint: `Lower is cooler and slower. Normal is ${g.power_default} W.`, type: "range", min: g.power_min, max: g.power_max, step: 1, unit: " W" });
+    if (g.clock_max) card.push({ id: "gpu_clock", label: "GPU clock cap", hint: "Lower is cooler, quieter and slower.", type: "range", min: 600, max: g.clock_max, step: 15, unit: " MHz", none: "No cap" });
+    if (card.length) out.push(["Graphics card", card]);
+  }
+  out.push(["Processor", [
     { id: "turbo", label: "CPU turbo", hint: "Off holds the CPU at its base clock. Much cooler, slower.", type: "switch" },
     { id: "cpu_cap", label: "CPU speed cap", hint: "Windows \u201cmaximum processor state\u201d.", type: "range", min: 40, max: 100, step: 5, unit: "%" },
-  ]],
-  ["Power modes", [
     { id: "power_mode", label: "Windows power mode", hint: "The same setting as Settings, System, Power.", type: "seg", opts: [["efficiency", "Efficiency"], ["balanced", "Balanced"], ["performance", "Performance"]] },
-  ]],
-];
-const DEFAULTS = [["power_mode", "balanced"], ["turbo", true], ["cpu_cap", 100]];
+  ]]);
+  const net = (s.helper ? hw.adapters : []).map(a => ({ id: "adapter:" + a.name, label: a.name, hint: a.about, type: "switch",
+    off: [`Turn off ${a.name}?`, a.connected ? "This is a live connection. Downloads, calls, games and anything else using it will stop until you turn it back on here." : "It isn't connected right now. You can turn it back on from here.", "Turn off"] }));
+  net.push({ id: "bluetooth", label: "Bluetooth", type: "switch", off: ["Turn off Bluetooth?", "Any Bluetooth mouse, keyboard, controller or headset will disconnect.", "Turn off Bluetooth"] });
+  out.push(["Network", net]);
+  const nic = NIC.filter(([k]) => ("nic:" + k) in s.controls);
+  if (nic.length) out.push([hw.nic_name + " tuning", nic.map(([k, label, hint]) => ({ id: "nic:" + k, label, hint, type: "switch" })), "Each change drops the wired connection for a few seconds."]);
+  return out;
+}
+// What each profile sets. Fan speeds apply to every fan.
+function profile(name) {
+  const g = (last.hw && last.hw.gpu) || {}, lo = g.power_min, top = g.power_max, std = g.power_default;
+  const p = {
+    balanced: { fan: "auto", turbo: true, cpu_cap: 100, power_mode: "balanced", gpu_power: std, gpu_clock: 0 },
+    quiet: { fan: "auto", turbo: false, cpu_cap: 100, power_mode: "efficiency", gpu_power: lo, gpu_clock: 1800 },
+    cool: { fan: 70, turbo: false, cpu_cap: 100, power_mode: "balanced", gpu_power: lo, gpu_clock: 0 },
+    performance: { fan: 65, turbo: true, cpu_cap: 100, power_mode: "performance", gpu_power: top, gpu_clock: 0 },
+  }[name], list = [["fan_max", false]];
+  for (const id in rows) if (id.startsWith("fan:")) list.push([id, p.fan]);
+  for (const k of ["power_mode", "turbo", "cpu_cap", "gpu_power", "gpu_clock"]) list.push([k, p[k]]);
+  return list.filter(([id, v]) => rows[id] && v != null);
+}
+const PROFILES = [["quiet", "Quiet"], ["balanced", "Balanced"], ["cool", "Cool"], ["performance", "Performance"]];
+let last = {}, built = "", profBtns = [], applying = false;
 const rows = {};
 const fillTo = i => i.style.setProperty("--p", 100 * (i.value - i.min) / (i.max - i.min) + "%");
 let pending = 0;
 
-function buildControls() {
-  for (const [title, items] of GROUPS) {
-    const g = el("section", { className: "card group" }, el("h3", {}, title));
+function buildControls(s) {
+  // Rebuild only when the hardware list changes, never under the user's hands.
+  const list = groups(s), key = JSON.stringify(list.map(g => [g[0], g[1].map(c => [c.id, c.min, c.max])]));
+  if (key === built || pending || applying || $("ask").open) return;
+  built = key;
+  for (const id in rows) delete rows[id];
+  $("controls").replaceChildren();
+  if (!s.helper) $("controls").append(el("div", { className: "note" }, "Fan, graphics card and network controls, CPU temperature and voltages need the Sanguine helper. Run helper\\install-helper.ps1 as administrator."));
+  profBtns = PROFILES.map(([id, t]) => el("button", { className: "btn", type: "button", onclick: () => useProfile(id) }, t));
+  $("controls").append(el("section", { className: "card group" }, el("h3", {}, "Profiles"), el("div", { className: "profiles" }, ...profBtns)));
+  for (const [title, items, about] of list) {
+    const g = el("section", { className: "card group" }, el("h3", {}, title), about && el("div", { className: "hint muted", style: "font-size:13.5px" }, about));
     for (const c of items) {
       const text = el("div", {}, el("div", { id: "l-" + c.id }, c.label), c.hint && el("div", { className: "hint" }, c.hint));
       const err = el("div", { className: "err", role: "alert", hidden: true });
@@ -253,11 +318,19 @@ function buildControls() {
       } else if (c.type === "seg") {
         r.btns = c.opts.map(([v, t]) => el("button", { type: "button", onclick: () => change(c.id, v) }, t));
         row.append(el("div", { className: "seg", role: "group", "aria-labelledby": "l-" + c.id }, ...r.btns));
+      } else if (c.type === "fan") {
+        r.out = el("b", { className: "num" });
+        r.auto = el("button", { type: "button", className: "btn small", "aria-label": c.label + " automatic", onclick: () => change(c.id, "auto") }, "Auto");
+        r.input = el("input", { type: "range", min: c.min, max: c.max, step: c.step, "aria-labelledby": "l-" + c.id });
+        r.input.oninput = () => { r.drag = true; r.out.textContent = r.input.value + "%"; fillTo(r.input); };
+        r.input.onchange = () => { r.drag = false; change(c.id, +r.input.value); };
+        r.btns = [r.input, r.auto];
+        line.append(r.out); row.append(el("div", { className: "fanline" }, r.auto, r.input));
       } else {
         r.out = el("b", { className: "num" });
         r.input = el("input", { type: "range", min: c.min, max: c.max, step: c.step, "aria-labelledby": "l-" + c.id });
-        r.input.oninput = () => { r.drag = true; r.out.textContent = r.input.value + c.unit; fillTo(r.input); };
-        r.input.onchange = () => { r.drag = false; change(c.id, +r.input.value); };
+        r.input.oninput = () => { r.drag = true; r.out.textContent = c.none && +r.input.value >= c.max ? c.none : r.input.value + c.unit; fillTo(r.input); };
+        r.input.onchange = () => { r.drag = false; change(c.id, c.none && +r.input.value >= c.max ? 0 : +r.input.value); };
         line.append(r.out); row.append(r.input);
       }
       row.append(err); g.append(row);
@@ -271,8 +344,24 @@ function showControls(s) {
     if (r.busy) continue;
     if (r.c.type === "switch") { if (!$("ask").open) r.input.checked = !!v; r.input.disabled = na; }
     else if (r.c.type === "seg") r.btns.forEach((b, i) => { b.setAttribute("aria-pressed", r.c.opts[i][0] === v); b.disabled = na; });
+    else if (r.c.type === "fan") {
+      const fan = ((last.hw || {}).fans || []).find(f => "fan:" + f.id === id) || {}, forced = s.fan_max || (last.hw || {}).too_hot;
+      r.auto.setAttribute("aria-pressed", v === "auto"); r.auto.disabled = r.input.disabled = na || !!s.fan_max;
+      if (!r.drag) { r.input.value = forced ? 100 : v === "auto" ? Math.round(fan.duty || 0) : v ?? 0; fillTo(r.input); r.out.textContent = r.input.value === "" || na ? "\u2013" : (forced ? 100 : v === "auto" ? Math.round(fan.duty || 0) : v) + "%"; }
+    }
+    else if (r.c.none && !r.drag) { r.input.value = v || r.c.max; fillTo(r.input); r.input.disabled = na; r.out.textContent = na ? "\u2013" : v ? v + r.c.unit : r.c.none; }
     else if (!r.drag) { r.input.value = v ?? r.c.max; fillTo(r.input); r.input.disabled = na; r.out.textContent = na ? "–" : v + r.c.unit; }
   }
+}
+async function useProfile(name) {
+  if (applying) return;
+  applying = true; profBtns.forEach(b => b.disabled = true);
+  for (const [id, v] of profile(name)) await change(id, v);
+  applying = false; profBtns.forEach(b => b.disabled = false);
+}
+function showProfile(s) {
+  const same = name => profile(name).every(([id, v]) => s[id] === v);
+  profBtns.forEach((b, i) => b.setAttribute("aria-pressed", same(PROFILES[i][0])));
 }
 async function change(id, value) {
   const r = rows[id], parts = r.btns || [r.input];
@@ -286,21 +375,23 @@ async function change(id, value) {
   if (s) showControls(s);
 }
 $("reset").onclick = async () => {
-  if (!await ask("Reset cooling and performance?", "Turns turbo on, removes the CPU speed cap and selects the Balanced power mode.", "Reset")) return;
-  $("reset").disabled = true;
-  for (const [id, v] of DEFAULTS) await change(id, v);
-  $("reset").disabled = false;
+  if (!await ask("Reset cooling and performance?", "Returns every fan to automatic, turns turbo on, removes the CPU and GPU caps and selects the Balanced power mode. Network settings stay as they are.", "Reset")) return;
+  useProfile("balanced");
 };
 
 /* ---------- Charts ---------- */
 const CHARTS = [
-  { title: "Temperature", unit: "\u00b0C", s: [["cpu_temp", "CPU", "--cpu"], ["gpu_temp", "GPU", "--gpu"], ["ssd_temp", "SSD", "--ssd"]], min: 20, max: 110 },
+  { title: "Temperature", unit: "\u00b0C", s: [["cpu_temp", "CPU", "--cpu"], ["gpu_temp", "GPU", "--gpu"], ["ssd_temp", "SSD", "--ssd"], ["ram_temp", "Memory", "--fan"]], min: 20, max: 110 },
   { title: "Processor use", unit: "%", s: [["cpu_use", "CPU", "--cpu"], ["gpu_use", "GPU", "--gpu"]], min: 0, max: 100 },
-  { title: "GPU fan", unit: "%", s: [["fan", "GPU fan", "--fan"]], min: 0, max: 100 },
+  { title: "Fan speed", unit: "RPM", s: [["fan1", "Fan 1", "--cpu"], ["fan2", "Fan 2", "--fan"], ["fan_gpu", "GPU", "--gpu"]], min: 0, floor: 2000, optional: true, fans: true },
+  { title: "GPU fan", unit: "%", s: [["fan", "GPU fan", "--fan"]], min: 0, max: 100, optional: true, unless: "fan_gpu" },
   { title: "CPU clock", unit: "GHz", d: 2, s: [["clock", "Average of all threads", "--cpu"]], min: 0, floor: 4 },
-  { title: "Network", unit: "MB/s", d: 2, k: 1e-6, s: [["down", "Download", "--down"], ["up", "Upload", "--up"]], min: 0, floor: .2 },
   { title: "Power", unit: "W", s: [["cpu_w", "CPU", "--cpu"], ["gpu_w", "GPU", "--gpu"]], min: 0, floor: 20, optional: true },
+  { title: "Voltage", unit: "V", d: 2, s: [["cpu_v", "CPU, highest core", "--cpu"], ["gpu_v", "GPU core", "--gpu"]], min: 0, floor: 1.4, optional: true },
+  { title: "Network", unit: "MB/s", d: 2, k: 1e-6, s: [["down", "Download", "--down"], ["up", "Upload", "--up"]], min: 0, floor: .2 },
+  { title: "Disk", unit: "MB/s", d: 1, k: 1e-6, s: [["disk_read", "Read", "--down"], ["disk_write", "Write", "--up"]], min: 0, floor: 2 },
 ];
+for (const c of CHARTS) c.all = c.s;
 let F = {}, points = [], latest = {}, range = 300, table = false, cross = null;
 
 function choose(box, opts, get, set) {
@@ -339,8 +430,14 @@ function ticks(lo, hi) {
 function drawAll() {
   const w = windowed();
   for (const c of CHARTS) {
-    if (c.optional) c.card.hidden = !points.some(p => c.s.some(s => p[F[s[0]]] != null));
+    const has = f => points.some(p => p[F[f]] != null), live = c.all.filter(s => has(s[0]));
+    if (c.optional) c.card.hidden = !live.length || (c.unless && has(c.unless));
     if (c.card.hidden) continue;
+    c.s = live.length ? live : c.all;
+    if (c.fans) { // use the names the helper gave them
+      const board = (latest.fans || []).filter(f => !f[2]).map(f => f[0].replace(/ fan$/i, ""));
+      c.s = c.s.map(([f, n, col]) => [f, f === "fan1" ? board[0] || n : f === "fan2" ? board[1] || n : n, col]);
+    }
     c.legend.replaceChildren(...c.s.map(([f, name, col]) => {
       const last = points.length ? points.at(-1)[F[f]] : null;
       return el("span", {}, el("i", { className: "key", style: `background:var(${col})` }), name + " ", el("b", {}, fmt(last == null ? null : last * (c.k || 1), c.d)));
@@ -479,12 +576,12 @@ function showNow(s) {
   $("heat").style.backgroundColor = `rgb(${mix(18, 143)},${mix(6, 11)},${mix(8, 24)})`;
   $("herolabel").textContent = cpuKnown ? "CPU temperature" : "GPU temperature";
   $("cpu").textContent = fmt(hero);
-  $("cpustate").replaceChildren(heat(hero));
+  $("cpustate").replaceChildren(s.hw.too_hot ? status("crit", "Too hot: manually set fans raised to full speed") : heat(hero));
   showScale(hero, [cpuKnown && ["GPU", n.gpu_temp], ["SSD", n.ssd_temp]].filter(m => m && m[1] != null));
   $("figs").replaceChildren(
-    cpuKnown ? fig("GPU temperature", fmt(n.gpu_temp) + "\u00b0C", heat(n.gpu_temp))
+    cpuKnown ? fig("GPU temperature", fmt(n.gpu_temp) + "\u00b0C", n.gpu_hot == null ? heat(n.gpu_temp) : `Hot spot ${fmt(n.gpu_hot)}\u00b0`)
              : fig("SSD temperature", fmt(n.ssd_temp) + "\u00b0C", heat(n.ssd_temp)),
-    fig("GPU fan", fmt(n.fan) + "%", n.fans.length ? `Case and CPU: ${n.fans.map(f => fmt(f)).join(" / ")} RPM` : "of full speed"),
+    n.fans.length ? fig(n.fans[0][0], fmt(n.fans[0][1]) + " RPM", n.fans.slice(1).map(f => `${f[0].replace(/ fan$/i, "")} ${fmt(f[1])}`).join(" \u00b7 ")) : fig("GPU fan", fmt(n.fan) + "%", "of full speed"),
     fig("Disk", fmt(100 * n.disk[0] / n.disk[1]) + "%", `${gib(n.disk[1] - n.disk[0])} GiB free`),
     fig("CPU use", fmt(n.cpu_use) + "%", `${fmt(n.clock, 1)} GHz` + (n.cpu_w == null ? "" : `, ${fmt(n.cpu_w)} W`)),
     fig("GPU use", fmt(n.gpu_use) + "%", `${fmt(n.gpu_clock)} MHz` + (n.gpu_w == null ? "" : `, ${fmt(n.gpu_w)} W`)),
@@ -509,7 +606,9 @@ function showNow(s) {
   $("meters").replaceChildren(...[meter("Memory", n.mem), meter("Page file", n.swap), meter("GPU memory", n.vram), meter("System drive", n.disk)].filter(Boolean));
 
   const up = n.uptime, link = s.link, dd = [
-    ["CPU temperature", cpuKnown ? fmt(n.cpu_temp) + "\u00b0C" : "Needs LibreHardwareMonitor"],
+    ["CPU temperature", cpuKnown ? fmt(n.cpu_temp) + "\u00b0C" : "Needs the helper"],
+    ...(n.ram_temp == null ? [] : [["Memory temperature", fmt(n.ram_temp) + "\u00b0C"]]),
+    ["SSD temperature", fmt(n.ssd_temp) + "\u00b0C"],
     ["Firmware thermal zones", n.zones.length ? n.zones.map(([z, t]) => `${z} ${t}\u00b0`).join(" / ") : "\u2013"],
     ["Network adapter", link.iface || "Not connected"],
     ["Link speed", link.rate == null ? "\u2013" : `${fmt(link.rate)} Mbit/s`],
@@ -533,6 +632,57 @@ async function stop(p) {
   catch (e) { $("procerr").textContent = `${p.name} wasn't stopped: ${e.message}.`; }
 }
 
+/* ---------- All sensors ---------- */
+const KINDS = { Temperature: ["Temperatures", "\u00b0C", 1], Fan: ["Fans", " RPM", 0], Control: ["Fan drive", "%", 0], Voltage: ["Voltages", " V", 3], Power: ["Power", " W", 1], Current: ["Current", " A", 2],
+  Clock: ["Clocks", " MHz", 0], Load: ["Load", "%", 1], Factor: ["Multipliers and counters", "", 2], Level: ["Health", "%", 0], Data: ["Data", " GB", 1], SmallData: ["Data", " MB", 0],
+  Throughput: ["Throughput", "", 0], TimeSpan: ["Time", " s", 0], Timing: ["Timings", " ns", 3], Energy: ["Energy", " mWh", 0], Noise: ["Noise", " dBA", 0], Humidity: ["Humidity", "%", 0], Frequency: ["Frequency", " Hz", 0] };
+let sensorKey = "", cells = [];
+function reading(kind, v) {
+  if (v == null) return "\u2013";
+  if (kind === "Throughput") return rate(v);
+  const [, unit, dp] = KINDS[kind] || ["", "", 2];
+  return fmt(v, dp) + unit;
+}
+function showSensors(list) {
+  $("sensors").hidden = !list.length;
+  const key = list.map(s => s[1] + s[3]).join();
+  if (key !== sensorKey) {
+    sensorKey = key; cells = [];
+    const open = new Set([...document.querySelectorAll("#sgrid details[open]")].map(d => d.dataset.id)), first = !$("sgrid").children.length;
+    const parts = new Map(), order = Object.keys(KINDS);
+    list.forEach((s, i) => { const id = s[1].split("/").slice(0, -2).join("/"); if (!parts.has(id)) parts.set(id, []); parts.get(id).push([s, i]); });
+    $("sgrid").replaceChildren(...[...parts].map(([id, items]) => {
+      const table = el("table", {}, el("tr", {}, el("th", {}, "Sensor"), ...["Now", "Low", "High"].map(t => el("th", { className: "r" }, t))));
+      let kind = null;
+      for (const [s, i] of items.sort((a, b) => order.indexOf(a[0][2]) - order.indexOf(b[0][2]) || a[1] - b[1])) {
+        if (s[2] !== kind) { kind = s[2]; table.append(el("tr", { className: "kind" }, el("th", { colSpan: 4 }, (KINDS[kind] || [kind])[0]))); }
+        const c = [0, 1, 2].map(() => el("td", { className: "r" }));
+        const row = el("tr", { title: s[1] }, el("td", {}, s[3]), ...c);
+        row.dataset.find = `${s[0]} ${s[3]} ${s[2]} ${(KINDS[s[2]] || [""])[0]}`.toLowerCase();
+        cells[i] = c; table.append(row);
+      }
+      const box = el("details", { className: "card", open: first ? !/^\/(vram|ram|memory)/.test(id) : open.has(id) }, el("summary", {}, items[0][0][0], el("span", {}, items.length)), table);
+      box.dataset.id = id;
+      return box;
+    }));
+    filterSensors();
+  }
+  list.forEach((s, i) => cells[i].forEach((c, j) => { const t = reading(s[2], s[4 + j]); if (c.textContent !== t) c.textContent = t; }));
+}
+function filterSensors() {
+  const q = $("sfilter").value.trim().toLowerCase();
+  for (const box of $("sgrid").children) {
+    let any = false, head = null, shown = false;
+    for (const r of box.querySelectorAll("tr")) {
+      if (r.className === "kind") { if (head) head.hidden = !shown; head = r; shown = false; }
+      else if (r.dataset.find) { r.hidden = !!q && !r.dataset.find.includes(q); if (!r.hidden) shown = any = true; }
+    }
+    if (head) head.hidden = !shown;
+    box.hidden = !any; if (q && any) box.open = true;
+  }
+}
+$("sfilter").oninput = filterSensors;
+
 /* ---------- Loop ---------- */
 let fails = 0;
 async function tick() {
@@ -542,9 +692,9 @@ async function tick() {
       const s = await api("/api/state?since=" + (points.length ? points.at(-1)[0] : 0));
       fails = 0;
       s.fields.forEach((f, i) => F[f] = i);
-      points = points.concat(s.points).slice(-1800); latest = s.latest;
-      if (latest.t) { showNow(s); drawAll(); }
-      if (!pending && !busyBefore && Object.keys(s.controls).length) showControls(s.controls);
+      points = points.concat(s.points).slice(-1800); latest = s.latest; last = s;
+      if (latest.t) { showNow(s); drawAll(); showSensors(s.sensors); }
+      if (!pending && !busyBefore && Object.keys(s.controls).length) { buildControls(s); showControls(s.controls); if (!applying) showProfile(s.controls); }
     } catch (e) { fails++; console.error(e); }
     $("offline").hidden = fails < 3;
   }
@@ -552,7 +702,7 @@ async function tick() {
 }
 choose("range", [[300, "5 min"], [900, "15 min"], [3600, "1 hour"]], () => range, v => range = v);
 choose("view", [[false, "Charts"], [true, "Table"]], () => table, v => { table = v; CHARTS.forEach(c => c.body.replaceChildren()); });
-buildScale(); buildControls(); showControls({}); buildCharts(); tick();
+buildScale(); buildCharts(); tick();
 addEventListener("resize", () => latest.t && drawAll());
 </script>
 </body>

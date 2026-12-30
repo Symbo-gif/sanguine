@@ -1,9 +1,10 @@
 <#
 .SYNOPSIS
 Installs Sanguine for the current user: a desktop and Start menu shortcut.
-Run it again after moving the folder. To remove the shortcuts: .\install.ps1 -Remove
+Run it again after moving the folder. Add -WithHelper for fan, GPU and network controls and all sensors (asks for administrator
+approval). To remove the shortcuts: .\install.ps1 -Remove
 #>
-param([switch]$Remove)
+param([switch]$Remove, [switch]$WithHelper)
 $ErrorActionPreference = 'Stop'
 
 $links = @(
@@ -44,5 +45,10 @@ foreach ($path in $links) {
     $link.IconLocation = '{0},0' -f (Join-Path $PSScriptRoot 'sanguine.ico')
     $link.Description = 'Watch temperatures and usage, and control CPU speed and power mode'
     $link.Save()
+}
+if ($WithHelper) {
+    $script = Join-Path $PSScriptRoot 'helper\install-helper.ps1'
+    Start-Process powershell -Verb RunAs -Wait -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $script)
+    Get-Content (Join-Path $env:PUBLIC 'sanguine-helper-install.log')
 }
 Write-Host 'Sanguine is installed. Open it from the desktop or the Start menu.'

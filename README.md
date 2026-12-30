@@ -1,65 +1,73 @@
 # Sanguine
 
-A blood-red system monitor for Windows: temperatures, usage and history in one window, with a few
-safe controls for CPU speed and power mode. No administrator rights, no account, no telemetry.
+A blood-red control dashboard for Windows gaming PCs: every sensor, live history, and real control
+of fans, graphics card, processor and network in one window. No account, no telemetry.
 
 ![The Sanguine dashboard](docs/screenshot.png)
 
 ## Features
 
-- Large temperature readout whose background warms from black to red
-- GPU temperature, use, clock, memory and fan (NVIDIA, through `nvidia-smi`)
-- CPU use per thread and average clock, memory, page file, drives, network
-- SSD temperature, firmware thermal zones, router response time
-- History charts for 5 minutes, 15 minutes or 1 hour, with a table view
+- **Vitals:** CPU, GPU, hot spot, SSD and memory temperatures, fan speeds, CPU power, voltages,
+  clocks, load, network and disk, with up to an hour of charts
+- **All sensors:** everything the hardware reports (192 on the test PC), with low, high and a filter
+- **Cooling:** a speed for each fan, automatic mode, and a Max fans switch
+- **Graphics card:** power limit and clock cap (NVIDIA)
+- **Processor:** turbo, speed cap, Windows power mode
+- **Network:** Wi-Fi, Ethernet and Bluetooth switches, plus wired card tuning (Energy-Efficient
+  Ethernet, Green Ethernet, interrupt moderation, flow control, Wake on LAN)
+- **Profiles:** Quiet, Balanced, Cool and Performance in one click
 - Busiest processes, with a Stop button for your own
-- Controls: CPU turbo, CPU speed cap, Windows power mode, and a one-click reset
-- Desktop and Start menu shortcuts with their own icon
 
 ## Install
 
 You need Windows 10 or 11, [Python 3.10+](https://www.python.org/downloads/) and Microsoft Edge
-(already part of Windows).
+(already part of Windows). For fan, GPU and network controls you also need
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), which
+installs the PawnIO kernel driver:
+
+```powershell
+winget install --id LibreHardwareMonitor.LibreHardwareMonitor -e
+```
 
 ```powershell
 git clone https://github.com/Symbo-gif/sanguine
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File sanguine\install.ps1
+powershell -ExecutionPolicy Bypass -File sanguine\install.ps1 -WithHelper
 ```
 
-The installer adds [psutil](https://pypi.org/project/psutil/) if it is missing and creates the
-shortcuts. Sanguine runs from the folder you cloned, so keep it (or run the installer again after
-moving it). To remove it: `install.ps1 -Remove`, then delete the folder.
+Windows asks for administrator approval once. Leave out `-WithHelper` for a basic monitor that never
+needs it: you lose fan, GPU and adapter controls, CPU temperature, voltages and the sensor list.
 
-## CPU temperature
+Sanguine runs from the folder you cloned, so keep it. To remove everything, run
+`helper\install-helper.ps1 -Remove` as administrator, then `install.ps1 -Remove`, and delete the folder.
 
-Windows does not let a normal program read the processor's temperature. Without extra help,
-Sanguine shows the GPU temperature as its headline and leaves CPU temperature blank.
+## Coming from 1.0
 
-To add it, install
-[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (this also
-installs its PawnIO kernel driver):
+Version 1.0 suggested turning on LibreHardwareMonitor's **Remote Web Server**. Please turn it off.
+In 0.9.6 it accepts fan commands without a password and lets any web page call it. The helper
+replaces it.
 
-```powershell
-winget install --id LibreHardwareMonitor.LibreHardwareMonitor -e
-```
+## Safety
 
-Run it as administrator and turn on **Options > Remote Web Server > Run** (port 8085). Sanguine
-picks it up within a few seconds and shows CPU temperature, CPU power and fan speeds. It has to
-stay running for those readings.
-
-Version 0.9.6 cannot limit its web server to your own PC, so check that your firewall blocks
-inbound connections to port 8085.
-
-Tested with 0.9.6 on the HP OMEN 16L below.
+- Manual fan speeds can't go below 30%.
+- At 95°C CPU or 87°C GPU, manually set fans go to full speed until things cool by 10°C. If the CPU
+  temperature can't be read, fans return to automatic.
+- GPU limits stay within the range the card itself reports. There is no overclocking or voltage control.
+- GPU, fan and helper settings return to normal after a restart. CPU, power mode and network card
+  settings stay.
+- Changing hardware settings is at your own risk.
 
 ## Limits
 
-- Fan speed **control** is not included. On HP OMEN desktops use OMEN Gaming Hub.
-- GPU readings need an NVIDIA card. Without one those fields show a dash.
-- Developed on one machine: an HP OMEN 16L (Ryzen 7 8700F, RTX 4060), Windows 11.
+- Tested on one machine: an HP OMEN 16L (board 8D31, Ryzen 7 8700F, RTX 4060), Windows 11. Other
+  boards show whichever fans LibreHardwareMonitor can control.
+- The "CPU fan" and "Case fan" names on that board are inferred from how they behave.
+- Not yet tried on real hardware: turning off Ethernet or Bluetooth, the wired card tuning switches,
+  and the overheating safeguard.
+- Ryzen package power in watts can be read but not set. Use turbo, the speed cap and power mode.
+- Some cards, including the test one, don't report GPU power draw.
 
 ## Documentation
 

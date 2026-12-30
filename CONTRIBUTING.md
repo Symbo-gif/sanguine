@@ -11,6 +11,7 @@ python -m unittest discover tests
 ```
 
 - Keep it small: standard library plus psutil, no build step.
-- Sanguine must work without administrator rights.
-- A new setting needs input validation in `apply_setting` and a test for bad values.
+- The dashboard must work without administrator rights. Anything that needs them goes in the helper,
+  with a fixed name and a checked value.
+- A new setting needs input validation in `apply_setting` or the helper's `Set`, and a test for bad values.
 - Say which PC you tested on.

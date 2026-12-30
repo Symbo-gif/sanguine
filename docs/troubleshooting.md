@@ -7,7 +7,12 @@ again if Python has been upgraded or the folder moved.
 
 **GPU power is missing.** Some cards do not report it; the Power chart is then hidden.
 
-**CPU temperature is blank.** See "CPU temperature" in the [README](../README.md).
+**CPU temperature, fans or GPU controls are missing.** The helper isn't running. Check that "Sanguine
+Helper" is running in Task Scheduler, or run `install.ps1 -WithHelper` again. The result is in
+`C:\Users\Public\sanguine-helper-install.log`.
+
+**I turned off my network and can't get back online.** Sanguine works offline: turn it back on there,
+or in Settings > Network & internet > Advanced network settings.
 
 **A control says it was not changed.** A group policy or the PC maker's software may own that
 setting. OMEN Gaming Hub can also change the power mode.

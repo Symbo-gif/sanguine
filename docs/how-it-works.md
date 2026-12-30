@@ -8,6 +8,8 @@ Closing the window stops the server. Opening Sanguine again while it runs opens 
 |---|---|
 | `app.py` | Window and lifetime |
 | `server.py` | Sampling, settings, HTTP |
+| `hardware.py` | Talks to the helper; Bluetooth switch |
+| `helper/SanguineHelper.cs` | Administrator side: sensors, fans, GPU, network |
 | `winapi.py` | Power settings, drive temperature, performance counters |
 | `index.html` | The dashboard, with no external resources |
 
@@ -20,7 +22,7 @@ Closing the window stops the server. Opening Sanguine again while it runs opens 
 | GPU | `nvidia-smi` |
 | SSD temperature | the drive's storage temperature property (first physical drive) |
 | Thermal zones | `typeperf`; the PC maker decides what each zone measures |
-| CPU temperature, CPU power, case fans | LibreHardwareMonitor, if running |
+| Everything else | the helper, through LibreHardwareMonitorLib |
 
 Samples are taken every 2 seconds and one hour is kept in memory. Nothing is written to disk.
 
@@ -35,6 +37,21 @@ Samples are taken every 2 seconds and one hour is kept in memory. Nothing is wri
 The first two edit your **active power plan** and stay in effect after Sanguine closes.
 "Reset cooling and performance" sets turbo on, cap 100% and power mode Balanced.
 Turbo "on" means Aggressive, so a custom boost mode you had set is not restored.
+
+## The helper
+
+`install-helper.ps1` compiles `SanguineHelper.cs` with the C# compiler built into Windows, puts it in
+`C:\Program Files\Sanguine Helper` with a copy of your LibreHardwareMonitor libraries, and starts it at
+sign-in with administrator rights through the scheduled task "Sanguine Helper".
+
+- It listens on a named pipe that only you can open, only from this PC. There is no network port.
+- It accepts a fixed list of settings and checks every value.
+- Fans: on HP OMEN desktops HP's own fan service keeps pulling speeds back to automatic, so the
+  helper writes a held speed again every second. If the helper stops, HP's service takes over.
+- GPU: `nvidia-smi` power limit and clock lock. Network: `Enable-`/`Disable-NetAdapter` and
+  `Set-NetAdapterAdvancedProperty`.
+
+Settings hold when the dashboard window is closed.
 
 ## Preview in a browser
 

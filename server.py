@@ -16,22 +16,22 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psutil
 
+import hardware
 import winapi
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 HERE = Path(__file__).resolve().parent
 STEP = 2             # seconds between samples
 KEEP = 3600 // STEP  # one hour of history
-FIELDS = ["t", "cpu_temp", "gpu_temp", "ssd_temp", "cpu_use", "gpu_use", "cpu_w",
-          "gpu_w", "fan", "clock", "down", "up", "throttled"]
+FIELDS = ["t", "cpu_temp", "gpu_temp", "ssd_temp", "ram_temp", "cpu_use", "gpu_use", "cpu_w",
+          "gpu_w", "cpu_v", "gpu_v", "fan", "fan1", "fan2", "fan_gpu", "clock", "down", "up",
+          "disk_read", "disk_write"]
 TOKEN = secrets.token_urlsafe(32)
-LHM_URL = "http://127.0.0.1:8085/data.json"  # LibreHardwareMonitor's web server, if on
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Adapters that only mirror or tunnel traffic; counting them would count it twice.
 VIRTUAL_NIC = re.compile(r"loopback|vethernet|virtual|vmware|vbox|bluetooth|tailscale|wsl|\btap\b|\btun\b|vpn",
@@ -70,40 +70,15 @@ def parse_gpu(line):
     return gpu
 
 
-def parse_lhm(tree):
-    """CPU temperature, CPU power and fan speeds from LibreHardwareMonitor's data.json."""
-    temps, power, fans = {}, None, []
-
-    def walk(node, ids=""):
-        nonlocal power
-        sensor = str(node.get("SensorId", ""))
-        kind, text = node.get("Type"), str(node.get("Text", ""))
-        m = re.match(r"\s*(-?\d+(?:[.,]\d+)?)", str(node.get("Value", "")))
-        if sensor and m:
-            value = float(m[1].replace(",", "."))
-            cpu = sensor.startswith(("/amdcpu/", "/intelcpu/"))
-            if cpu and kind == "Temperature":
-                temps[text] = value
-            elif cpu and kind == "Power" and "Package" in text:
-                power = value
-            elif kind == "Fan" and value > 0 and not sensor.startswith("/gpu"):
-                fans.append(round(value))
-        for child in node.get("Children", []):
-            walk(child)
-
-    walk(tree)
-    temp = next((temps[n] for n in ("Core (Tctl/Tdie)", "CPU Package", "Core (Tctl)")
-                 if n in temps), max(temps.values(), default=None) if temps else None)
-    return {"cpu_temp": temp, "cpu_w": power, "fans": fans}
-
-
 class Monitor:
     def __init__(self):
         self.lock = threading.Lock()
         self.set_lock = threading.Lock()
         self.history = collections.deque(maxlen=KEEP)
         self.latest, self.controls, self.procs, self.link = {}, {}, [], {}
-        self.gpu, self.lhm, self.zones, self.ssd = {}, {}, [], None
+        self.gpu, self.hw, self.zones, self.ssd = {}, {}, [], None
+        self.hw_at, self.bluetooth = -99, None
+        self.reader, self.setter = hardware.Helper(), hardware.Helper()
         self.procs_cache = {}
         bios = r"HARDWARE\DESCRIPTION\System\BIOS"
         cpu = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
@@ -116,7 +91,7 @@ class Monitor:
         self.perf = winapi.Counter(r"\Processor Information(_Total)\% Processor Performance")
 
     def start(self):
-        for target in (self.gpu_loop, self.lhm_loop, self.sample_loop, self.slow_loop):
+        for target in (self.gpu_loop, self.helper_loop, self.sample_loop, self.slow_loop):
             threading.Thread(target=target, daemon=True).start()
 
     # -- readings ---------------------------------------------------------
@@ -131,15 +106,17 @@ class Monitor:
                 self.gpu = {**gpu, "at": time.monotonic()}
             time.sleep(STEP)
 
-    def lhm_loop(self):
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def helper_loop(self):
         while True:
             try:
-                with opener.open(LHM_URL, timeout=2) as r:
-                    self.lhm = {**parse_lhm(json.load(r)), "at": time.monotonic()}
+                self.hw, self.hw_at = self.reader.call(op="state"), time.monotonic()
                 time.sleep(STEP)
-            except (OSError, ValueError, AttributeError):
-                time.sleep(10)
+            except (RuntimeError, ValueError):
+                time.sleep(5)
+
+    def hardware(self):
+        """What the helper last said, or {} if it isn't running."""
+        return self.hw if time.monotonic() - self.hw_at < 15 else {}
 
     @staticmethod
     def traffic():
@@ -170,7 +147,10 @@ class Monitor:
     def sample(self, rates):
         now_m = time.monotonic()
         g = self.gpu if now_m - self.gpu.get("at", -99) < 15 else {}
-        h = self.lhm if now_m - self.lhm.get("at", -99) < 15 else {}
+        hw = self.hardware()
+        h = hardware.vitals(hw) if hw else {}
+        fans = h.get("fans", [])
+        board = [f[1] for f in fans if not f[2]] + [None, None]
         threads = psutil.cpu_percent(percpu=True)
         perf = self.perf.read()
         mem, swap = psutil.virtual_memory(), psutil.swap_memory()
@@ -181,12 +161,16 @@ class Monitor:
             "cpu_temp": h.get("cpu_temp"), "gpu_temp": g.get("temp"), "ssd_temp": self.ssd,
             "cpu_use": round(sum(threads) / len(threads), 1), "gpu_use": g.get("use"),
             "cpu_w": h.get("cpu_w"), "gpu_w": g.get("w"),
-            "fan": g.get("fan"), "fans": h.get("fans", []), "zones": self.zones,
+            "cpu_v": h.get("cpu_v"), "gpu_v": h.get("gpu_v"),
+            "gpu_hot": h.get("gpu_hot"), "ram_temp": h.get("ram_temp"),
+            "fan": g.get("fan"), "fans": fans, "zones": self.zones,
+            "fan1": board[0], "fan2": board[1],
+            "fan_gpu": next((f[1] for f in fans if f[2]), None),
             "clock": round(self.base_mhz * perf / 100 / 1000, 2) if perf else None,
             "gpu_clock": g.get("clock"), "gpu_name": g.get("name"),
             "down": round(rates[0]), "up": round(rates[1]),
             "disk_read": round(rates[2]), "disk_write": round(rates[3]),
-            "throttled": False, "threads": threads,
+            "threads": threads,
             "mem": [mem.total - mem.available, mem.total], "swap": [swap.used, swap.total],
             "disk": [disk.used, disk.total],
             "vram": [g["mem_used"] * 2**20, g["mem_total"] * 2**20] if g.get("mem_total") else None,
@@ -196,13 +180,14 @@ class Monitor:
         }
         with self.lock:
             self.latest = now
-            self.history.append([now[f] if f != "throttled" else 0 for f in FIELDS])
+            self.history.append([now[f] for f in FIELDS])
 
     def slow_loop(self):
         n = 0
         while True:
             for job, every in ((self.read_procs, 1), (self.read_link, 2),
                                (self.read_drive, 2), (self.read_zones, 6),
+                               (self.read_bluetooth, 12),
                                (self.read_controls, 1)):
                 if n % every == 0:
                     try:
@@ -214,6 +199,9 @@ class Monitor:
 
     def read_drive(self):
         self.ssd = winapi.drive_temperature(0)
+
+    def read_bluetooth(self):
+        self.bluetooth = hardware.bluetooth()
 
     def read_zones(self):
         """Firmware thermal zones. Which part each one measures is up to the maker."""
@@ -245,7 +233,8 @@ class Monitor:
                 seen[key] = p
                 with p.oneshot():
                     try:
-                        mine = p.username() == me and p.pid != os.getpid()
+                        mine = (p.username() == me and p.pid != os.getpid()
+                                and p.name() != "SanguineHelper.exe")
                     except psutil.Error:
                         mine = False
                     rows.append({"pid": p.pid, "started": key[1], "name": p.name(),
@@ -284,14 +273,26 @@ class Monitor:
                 c[key] = read()
             except (RuntimeError, OSError, AttributeError):
                 c[key] = None
+        c["bluetooth"] = self.bluetooth
+        hw = self.hardware()
+        if hw:
+            c.update(hardware.controls(hw))
         self.controls = c
         return c
 
     # -- actions ----------------------------------------------------------
     def set(self, name, value):
         with self.set_lock:
-            apply_setting(name, value)
-            for wait in (0, 0.3, 1.0):
+            if hardware.owns(name):
+                self.hw = self.setter.call(op="set", name=name, value=value)
+                self.hw_at = time.monotonic()
+            elif name == "bluetooth":
+                if not isinstance(value, bool):
+                    raise ValueError("expected true or false")
+                self.bluetooth = hardware.bluetooth(value)
+            else:
+                apply_setting(name, value)
+            for wait in (0, 0.3, 1.0, 3.0):
                 time.sleep(wait)
                 c = self.read_controls()
                 if c.get(name) == value:
@@ -313,10 +314,12 @@ class Monitor:
         with self.lock:
             points = [p for p in self.history if p[0] > since]
             latest = self.latest
+        hw = self.hardware()
         return {"fields": FIELDS, "points": points, "latest": latest, "controls": self.controls,
                 "procs": self.procs, "link": self.link, "model": self.model,
                 "cpu_name": self.cpu_name, "cores": psutil.cpu_count(logical=False),
-                "version": __version__}
+                "version": __version__, "helper": bool(hw), "sensors": hw.get("sensors", []),
+                "hw": {k: hw.get(k) for k in ("fans", "gpu", "adapters", "nic_name", "too_hot")}}
 
 
 def apply_setting(name, value):
