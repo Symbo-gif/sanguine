@@ -6,10 +6,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -25,6 +27,59 @@ class Fan
     public FanPlan Plan = new FanPlan();
     public bool Held;       // we are currently driving it
     public bool Nudge;
+}
+
+// NVIDIA's management library, for the one thing nvidia-smi can't do: clock offsets.
+static class Nvml
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct ClockOffset { public uint Version, Type, PState; public int Offset, Min, Max; }
+
+    [DllImport("nvml.dll")] static extern int nvmlInit_v2();
+    [DllImport("nvml.dll")] static extern int nvmlShutdown();
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetClockOffsets(IntPtr device, ref ClockOffset info);
+    [DllImport("nvml.dll")] static extern int nvmlDeviceSetClockOffsets(IntPtr device, ref ClockOffset info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryW(string path);
+
+    const uint Core = 0, Memory = 2;
+
+    // A fresh session each time, so a driver restart can't leave a dead handle behind.
+    static void With(Action<IntPtr> work)
+    {
+        LoadLibraryW(Path.Combine(Environment.SystemDirectory, "nvml.dll"));
+        Need(nvmlInit_v2());
+        try { IntPtr d; Need(nvmlDeviceGetHandleByIndex_v2(0, out d)); work(d); }
+        finally { nvmlShutdown(); }
+    }
+
+    static void Need(int code)
+    {
+        if (code != 0) throw new Refused("The graphics driver refused the clock offset (error " + code + ")");
+    }
+
+    static ClockOffset Ask(uint type, int offset)
+    {
+        return new ClockOffset { Version = (uint)Marshal.SizeOf(typeof(ClockOffset)) | 1u << 24, Type = type, PState = 0, Offset = offset };
+    }
+
+    static void Put(IntPtr d, uint type, int offset)
+    {
+        ClockOffset o = Ask(type, offset); Need(nvmlDeviceSetClockOffsets(d, ref o));
+        o = Ask(type, 0); Need(nvmlDeviceGetClockOffsets(d, ref o));
+        if (o.Offset != offset) throw new Refused("The graphics card didn't take the clock offset");
+    }
+
+    public static void Set(int core, int memory)
+    {
+        With(d => { Put(d, Core, core); Put(d, Memory, memory); });
+    }
+
+    public static bool Supported()
+    {
+        try { With(d => { ClockOffset o = Ask(Core, 0); Need(nvmlDeviceGetClockOffsets(d, ref o)); }); return true; }
+        catch (Exception) { return false; }
+    }
 }
 
 static class Program
@@ -64,6 +119,7 @@ static class Program
             Quietly(LoadCurves);
             Quietly(ReadGpu);
             Quietly(delegate { GpuClock(0); });   // start from a known state
+            Quietly(StartTuning);
             Quietly(ReadNetwork);
             for (int i = 0; i < 3; i++) Start(Serve);
             Start(NetworkLoop);
@@ -205,6 +261,7 @@ static class Program
 
     static void Release()
     {
+        Quietly(delegate { if (tuning != null && tuning.Active) Nvml.Set(0, 0); });
         Quietly(delegate {
             lock (Gate) foreach (Fan f in fans) if (f.Held) f.Sensor.Control.SetDefault();
             computer.Close();
@@ -253,6 +310,84 @@ static class Program
     {
         Smi(cap == 0 ? "-rgc" : "-lgc 210," + cap);
         lock (Gate) gpu["clock_cap"] = cap;
+    }
+
+    // -- clock offsets -----------------------------------------------------------
+    // Kept apart from the fans: a stuck graphics driver must never hold up cooling.
+    static readonly object TuneGate = new object();
+    static readonly Stopwatch clock = Stopwatch.StartNew();
+    static readonly string TuneFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tune.json");
+    static Tuning tuning;
+    static volatile Dictionary<string, object> tuneState;
+    static DateTime resetsSeen;
+
+    static double Now { get { return clock.Elapsed.TotalSeconds; } }
+
+    static void StartTuning()
+    {
+        if (!Nvml.Supported()) return;
+        var t = new Tuning(Nvml.Set);
+        Quietly(delegate {
+            if (!File.Exists(TuneFile)) return;
+            int[] v = new JavaScriptSerializer().Deserialize<int[]>(File.ReadAllText(TuneFile));
+            if (v.Length == 2) t.Saved = v;   // offered again, never applied by itself
+        });
+        t.Stock("");                          // start from a known state
+        tuning = t; tuneState = t.Plain();
+        Start(delegate { while (true) { Thread.Sleep(1000); Quietly(WatchTuning); } });
+    }
+
+    // Windows logs it when the graphics driver hangs and is restarted.
+    static bool DriverReset()
+    {
+        string since = resetsSeen.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        string q = "*[System[((Provider[@Name='Display'] and EventID=4101) or (Provider[@Name='nvlddmkm'] and "
+                 + "(EventID=13 or EventID=14 or EventID=153))) and TimeCreated[@SystemTime>'" + since + "']]]";
+        using (var r = new EventLogReader(new EventLogQuery("System", PathType.LogName, q)))
+        using (EventRecord e = r.ReadEvent())
+        {
+            if (e == null) return false;
+            resetsSeen = DateTime.Now;
+            return true;
+        }
+    }
+
+    static void WatchTuning()
+    {
+        lock (TuneGate)
+        {
+            if (!tuning.Active) return;
+            bool reset = false;
+            Quietly(delegate { reset = DriverReset(); });
+            tuning.Watch(Now, reset);
+            tuneState = tuning.Plain();
+        }
+    }
+
+    static void Tune(Dictionary<string, object> msg)
+    {
+        if (tuning == null) throw new Refused("This graphics card doesn't support clock offsets");
+        lock (TuneGate)
+        {
+            try
+            {
+                switch (msg["action"] as string)
+                {
+                    case "try":
+                        if (!tuning.Active) resetsSeen = DateTime.Now;
+                        tuning.Try(Whole(msg["core"], -1000, 1000), Whole(msg["mem"], -2000, 6000), Now); break;
+                    case "beat": tuning.Beat(Now); break;
+                    case "keep":
+                        if (DriverReset()) tuning.Watch(Now, true);
+                        tuning.Keep(Now);
+                        File.WriteAllText(TuneFile, new JavaScriptSerializer().Serialize(tuning.Saved)); break;
+                    case "undo": tuning.Undo(""); break;
+                    case "stock": tuning.Stock(""); break;
+                    default: throw new Refused("Unknown request");
+                }
+            }
+            finally { tuneState = tuning.Plain(); }
+        }
     }
 
     // -- network ------------------------------------------------------------------
@@ -369,7 +504,7 @@ static class Program
     {
         lock (Gate) return new Dictionary<string, object> {
             { "sensors", sensors }, { "fan_max", guard.Max }, { "too_hot", guard.TooHot }, { "gpu", gpu },
-            { "adapters", adapters }, { "nic", nic }, { "nic_name", nicName },
+            { "adapters", adapters }, { "nic", nic }, { "nic_name", nicName }, { "tune", tuneState },
             { "fans", fans.Select(f => new Dictionary<string, object> {
                 { "id", f.Id }, { "name", f.Name }, { "mode", f.Plan.Mode }, { "manual", f.Plan.Manual },
                 { "curve", f.Plan.Curve == null ? null : f.Plan.Curve.Plain() }, { "duty", Num(f.Sensor.Value) } }).ToList() } };
@@ -414,6 +549,7 @@ static class Program
             var msg = json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(line));
             string op = msg["op"] as string;
             if (op == "set") Set(msg["name"] as string ?? "", msg["value"]);
+            else if (op == "tune") Tune(msg);
             else if (op != "state") throw new Refused("Unknown request");
             return new Dictionary<string, object> { { "ok", true }, { "data", State() } };
         }

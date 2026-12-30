@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0 - 2026-12-30
+
+- Graphics card tuning: core and memory clock offsets with a built-in stability test
+- Automatic undo after an error, crash, freeze or driver reset
+- Simulated tests for every undo path
+
+Update with `install.ps1 -WithHelper`; the helper has changed.
+
 ## 2.1.0 - 2026-12-30
 
 - Fan curves: drag points on a graph, follow CPU, GPU or the hotter one, start from a preset

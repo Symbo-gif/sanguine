@@ -120,6 +120,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 12px; height:
 input[type=range]::-moz-range-thumb { width: 12px; height: 26px; background: var(--ink); border-radius: 2px; border: 0; }
 .btn { border: 1px solid var(--axis); background: none; border-radius: 3px; padding: 9px 16px; cursor: pointer; transition: background .15s; }
 .btn:hover { background: var(--blood); border-color: var(--blood); }
+.btn:disabled { opacity: .45; cursor: default; }
 .btn.small { padding: 4px 11px; font-size: 14px; }
 .btn[aria-pressed=true] { background: var(--blood); border-color: var(--blood); color: #fff; }
 .profiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
@@ -133,6 +134,11 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 26px; background: var
 #curve circle.pt:focus-visible { outline: none; stroke: #fff; stroke-width: 4; }
 #curve .line { flex-wrap: wrap; justify-content: space-between; margin-bottom: 8px; }
 #curve p { margin: 6px 0 12px; }
+.tune .row .line > b { font-size: 18px; }
+.tune .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+#burn { width: min(560px, calc(100vw - 32px)); }
+#burn canvas { display: block; width: 100%; height: 120px; image-rendering: pixelated; background: #000; margin: 14px 0; }
+#burn .track { margin-bottom: 10px; }
 .note { background: var(--raised); border-left: 3px solid var(--warn); padding: 12px 14px; margin-bottom: 10px; font-size: 14px; }
 .sensors { padding-bottom: 56px; }
 .sensors input[type=search] { background: var(--raised); border: 1px solid var(--axis); border-radius: 3px; padding: 7px 12px; width: min(260px, 100%); }
@@ -207,6 +213,13 @@ dialog div { display: flex; justify-content: flex-end; gap: 8px; }
   <div class="plot"><svg id="cvsvg" role="group" aria-label="Fan curve"></svg></div>
   <p class="num" id="cvnow" aria-live="off"></p><p class="err" id="cverr" role="alert"></p>
   <div><button class="btn" id="cvno">Cancel</button><button class="btn primary" id="cvok">Use this curve</button></div>
+</dialog>
+<dialog id="burn" aria-labelledby="bnt"><h2 id="bnt">Testing the graphics card</h2>
+  <p id="bnhint">Keep this window visible. If the picture breaks up, the screen goes black for a moment or the PC freezes, leave it alone: the setting is undone automatically.</p>
+  <canvas id="bncv" width="512" height="512"></canvas>
+  <section class="track" role="progressbar" aria-label="Test progress" id="bnbar"><i style="width:0"></i></section>
+  <p class="num" id="bnstat" role="status"></p>
+  <div><button class="btn primary" id="bnstop">Stop and undo</button></div>
 </dialog>
 <dialog id="ask"><h2 id="askt"></h2><p id="askb"></p><div><button class="btn" id="askn">Cancel</button><button class="btn primary" id="asky"></button></div></dialog>
 
@@ -307,8 +320,8 @@ let pending = 0;
 
 function buildControls(s) {
   // Rebuild only when the hardware list changes, never under the user's hands.
-  const list = groups(s), key = JSON.stringify(list.map(g => [g[0], g[1].map(c => [c.id, c.min, c.max])]));
-  if (key === built || pending || applying || $("ask").open || $("curve").open) return;
+  const list = groups(s), key = JSON.stringify([!!s.hw.tune, list.map(g => [g[0], g[1].map(c => [c.id, c.min, c.max])])]);
+  if (key === built || pending || applying || $("ask").open || $("curve").open || $("burn").open) return;
   built = key;
   for (const id in rows) delete rows[id];
   $("controls").replaceChildren();
@@ -353,6 +366,7 @@ function buildControls(s) {
       row.append(err); g.append(row);
     }
     $("controls").append(g);
+    if (title === "Graphics card" && s.hw.tune) $("controls").append(tuneCard(s.hw.tune));
   }
 }
 function showControls(s) {
@@ -394,7 +408,8 @@ async function change(id, value) {
   if (s) showControls(s);
 }
 $("reset").onclick = async () => {
-  if (!await ask("Reset cooling and performance?", "Returns every fan to automatic (curves are kept, switched off), turns turbo on, removes the CPU and GPU caps and selects the Balanced power mode. Network settings stay as they are.", "Reset")) return;
+  if (!await ask("Reset cooling and performance?", "Returns every fan to automatic (curves are kept, switched off), turns turbo on, removes the CPU and GPU caps, clears GPU tuning and selects the Balanced power mode. Network settings stay as they are.", "Reset")) return;
+  if (last.hw.tune && (last.hw.tune.core || last.hw.tune.mem)) await api("/api/tune", { action: "stock" }).catch(() => {});
   useProfile("balanced", true);
 };
 
@@ -485,6 +500,162 @@ $("cvok").onclick = async () => {
   catch (e) { $("cverr").textContent = "Not saved: " + e.message + "."; }
   $("cvok").disabled = false;
 };
+
+/* ---------- Graphics card tuning ---------- */
+const signed = v => (v > 0 ? "+" : "") + v + " MHz";
+let tu = null;
+function tuneCard(t) {
+  tu = { want: { core: t.core, mem: t.mem }, touched: false };
+  const card = el("section", { className: "card group tune" }, el("h3", {}, "Graphics card tuning"),
+    el("div", { className: "hint muted", style: "font-size:13.5px" }, "Offsets make the card run faster at the same voltage. Add a clock cap above to undervolt: the same speed with less heat. Nothing changes until you test."));
+  for (const [k, label, hint, step] of [["core", "Core clock offset", "Try +15 to +30 at a time.", 15], ["mem", "Memory clock offset", "Try +100 at a time.", 50]]) {
+    const [min, max] = t[k + "_range"], out = el("b", { className: "num" });
+    const input = el("input", { type: "range", min, max, step, value: tu.want[k], "aria-labelledby": "l-tune-" + k });
+    input.oninput = () => { tu.touched = true; tu.want[k] = +input.value; paintTune(last.hw.tune); };
+    tu[k] = { input, out };
+    card.append(el("div", { className: "row" }, el("div", { className: "line" }, el("div", {}, el("div", { id: "l-tune-" + k }, label), el("div", { className: "hint" }, hint)), out), input));
+  }
+  tu.now = el("div", { style: "margin-top:12px" }); tu.note = el("div", { className: "err", role: "alert" });
+  tu.test = el("button", { className: "btn primary", type: "button", onclick: () => testTune(tu.want.core, tu.want.mem) }, "Test and keep");
+  tu.saved = el("button", { className: "btn", type: "button", onclick: () => { const [c, m] = last.hw.tune.saved; tu.want = { core: c, mem: m }; tu.touched = true; paintTune(last.hw.tune); testTune(c, m); } });
+  tu.stock = el("button", { className: "btn", type: "button", onclick: async () => { tu.touched = false; try { last.hw.tune = (await api("/api/tune", { action: "stock" })).tune; } catch (e) { tu.note.textContent = e.message + "."; } showTune(last.hw.tune); } }, "Back to stock");
+  card.append(tu.now, tu.note, el("div", { className: "btns" }, tu.test, tu.saved, tu.stock));
+  paintTune(t);
+  return card;
+}
+function paintTune(t) {
+  for (const k of ["core", "mem"]) { tu[k].input.value = tu.want[k]; fillTo(tu[k].input); tu[k].out.textContent = signed(tu.want[k]); }
+  const at = (c, m) => t.core === c && t.mem === m;
+  tu.now.textContent = at(0, 0) ? "Running at stock now." : `Running now: core ${signed(t.core)}, memory ${signed(t.mem)}.`;
+  tu.test.disabled = at(tu.want.core, tu.want.mem);
+  tu.stock.disabled = at(0, 0);
+  tu.saved.hidden = !t.saved || at(...t.saved) || !(t.saved[0] || t.saved[1]);
+  if (t.saved) tu.saved.textContent = `Retest last good (${signed(t.saved[0])}, ${signed(t.saved[1])})`;
+}
+function showTune(t) {
+  if (!t || !tu || $("burn").open) return;
+  if (!tu.touched) tu.want = { core: t.core, mem: t.mem };
+  if (t.note && t.note !== tu.heard) { tu.note.textContent = t.note; tu.touched = false; tu.want = { core: t.core, mem: t.mem }; }
+  tu.heard = t.note; // act on each message once, not on every reading
+  paintTune(t);
+}
+
+// The test: whole-number and decimal maths plus scattered reads across 512 MB of video
+// memory, all of it repeatable. The right answer is worked out at the current setting
+// first, then every later pass has to match it bit for bit.
+const VS = `#version 300 es
+void main() { gl_Position = vec4(vec2(gl_VertexID == 1 ? 3 : -1, gl_VertexID == 2 ? 3 : -1), 0, 1); }`;
+const FILL = `#version 300 es
+precision highp float; precision highp int; uniform uint seed; out uvec4 o;
+uint h(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
+void main() { uvec2 p = uvec2(gl_FragCoord.xy); uint a = h(p.x + p.y * 4096u + seed); o = uvec4(a, h(a), h(a + 1u), h(a + 2u)); }`;
+const WORK = `#version 300 es
+precision highp float; precision highp int; precision highp usampler2D;
+uniform usampler2D a, b; uniform int loops; out uvec4 o;
+void main() {
+  uvec2 p = uvec2(gl_FragCoord.xy); uvec4 s = uvec4(p, p.x * 73856093u ^ p.y * 19349663u, 2654435769u); vec4 f = vec4(p, 3.0, 7.0) * 0.001;
+  for (int i = 0; i < loops; i++) {
+    uvec4 t = (i & 1) == 0 ? texelFetch(a, ivec2(s.xy & 4095u), 0) : texelFetch(b, ivec2(s.zw & 4095u), 0);
+    for (int j = 0; j < 6; j++) {
+      s = (s ^ t.wxyz) * uvec4(1664525u, 22695477u, 1103515245u, 134775813u) + uvec4(1013904223u, 1u, 12345u, 7u); s ^= s.yzwx >> 13;
+      f = fract(f * 1.618034 + f.yzwx * 0.731) + 0.01;
+    }
+    s ^= floatBitsToUint(f);
+  }
+  o = s;
+}`;
+const SHOW = `#version 300 es
+precision highp float; precision highp usampler2D; uniform usampler2D a; uniform float t; out vec4 o;
+void main() { uvec4 v = texelFetch(a, ivec2(gl_FragCoord.xy), 0); float n = float(v.x & 255u) / 255.0; o = vec4(n * (0.55 + 0.35 * sin(t)), n * 0.05, n * 0.09, 1); }`;
+class Burn {
+  constructor(canvas) {
+    const g = this.g = canvas.getContext("webgl2", { powerPreference: "high-performance", antialias: false });
+    if (!g) throw new Error("This window can't use the graphics card");
+    this.lost = false; canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); this.lost = true; });
+    const prog = fs => {
+      const p = g.createProgram();
+      for (const [k, src] of [[g.VERTEX_SHADER, VS], [g.FRAGMENT_SHADER, fs]]) { const s = g.createShader(k); g.shaderSource(s, src); g.compileShader(s); g.attachShader(p, s); }
+      g.linkProgram(p);
+      if (!g.getProgramParameter(p, g.LINK_STATUS)) throw new Error("The test couldn't start on this graphics card");
+      return p;
+    };
+    const tex = n => {
+      const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA32UI, n, n);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+      const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 0);
+      return { t, f, n };
+    };
+    g.bindVertexArray(g.createVertexArray());
+    this.work = prog(WORK); this.show = prog(SHOW); this.big = [tex(4096), tex(4096)]; this.out = tex(512);
+    const fill = prog(FILL); g.useProgram(fill);
+    this.big.forEach((b, i) => { g.bindFramebuffer(g.FRAMEBUFFER, b.f); g.viewport(0, 0, b.n, b.n); g.uniform1ui(g.getUniformLocation(fill, "seed"), 77 + i * 991); g.drawArrays(g.TRIANGLES, 0, 3); });
+    if (g.getError()) throw new Error("There isn't enough free video memory for the test");
+    this.px = new Uint32Array(512 * 512 * 4); this.loops = 4;
+  }
+  pass() { // one block of work, then its answer
+    const g = this.g, w = this.work;
+    g.useProgram(w); g.bindFramebuffer(g.FRAMEBUFFER, this.out.f); g.viewport(0, 0, 512, 512);
+    this.big.forEach((b, i) => { g.activeTexture(g.TEXTURE0 + i); g.bindTexture(g.TEXTURE_2D, b.t); });
+    g.uniform1i(g.getUniformLocation(w, "a"), 0); g.uniform1i(g.getUniformLocation(w, "b"), 1); g.uniform1i(g.getUniformLocation(w, "loops"), this.loops);
+    g.drawArrays(g.TRIANGLES, 0, 3); g.readPixels(0, 0, 512, 512, g.RGBA_INTEGER, g.UNSIGNED_INT, this.px);
+    if (g.isContextLost()) this.lost = true;
+  }
+  learn() { // size the block to about 160 ms (Windows resets a driver stuck for 2 s), then record the answer
+    for (;;) { this.pass(); const t = performance.now(); this.pass(); const ms = performance.now() - t; if (ms > 120 || this.loops >= 1 << 16) break; this.loops = Math.ceil(this.loops * Math.min(4, 170 / Math.max(ms, 1))); }
+    this.answer = this.px.slice(); this.pass();
+    if (this.lost || this.wrong()) throw new Error("The card gave different answers before the new setting was applied. Go back to stock and try again");
+  }
+  wrong() { let n = 0; for (let i = 0; i < this.px.length; i++) if (this.px[i] !== this.answer[i]) n++; return n; }
+  paint(t) {
+    const g = this.g; g.useProgram(this.show); g.bindFramebuffer(g.FRAMEBUFFER, null); g.viewport(0, 0, 512, 512);
+    g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, this.out.t); g.uniform1i(g.getUniformLocation(this.show, "a"), 0); g.uniform1f(g.getUniformLocation(this.show, "t"), t); g.drawArrays(g.TRIANGLES, 0, 3);
+  }
+  end() { for (const b of [...this.big, this.out]) { this.g.deleteTexture(b.t); this.g.deleteFramebuffer(b.f); } this.g.getExtension("WEBGL_lose_context")?.loseContext(); }
+}
+const TEST_SECONDS = 180;
+async function testTune(core, mem, seconds = TEST_SECONDS) {
+  if ($("burn").open) return;
+  if (!await ask("Test this setting?", `Core ${signed(core)}, memory ${signed(mem)}. The card runs flat out for ${Math.round(seconds / 60)} minutes and checks its own answers. If the setting is too much, the screen can go black, a game can crash or the PC can restart. Save your work and close games first. A restart always goes back to stock.`, "Start test")) return;
+  const say = t => { $("bnstat").textContent = t; }, bar = $("bnbar").firstElementChild;
+  let burn, stop = "", tried = false, beat = 0, top = 0, passes = 0;
+  tu.note.textContent = "";
+  // A fresh canvas each time: a lost graphics context can't be reused.
+  const cv2 = el("canvas", { id: "bncv", width: 512, height: 512 }); $("bncv").replaceWith(cv2);
+  bar.style.width = 0; say("Working out the right answers at the current setting"); $("burn").showModal();
+  $("bnstop").onclick = () => { stop = "Test stopped. The setting was undone."; };
+  $("burn").oncancel = e => { e.preventDefault(); $("bnstop").onclick(); };
+  const hid = () => { if (document.hidden) stop = "The window was hidden during the test, so the setting was undone."; };
+  document.addEventListener("visibilitychange", hid);
+  try {
+    await new Promise(r => setTimeout(r, 100));
+    burn = new Burn(cv2); burn.learn();
+    const t0 = performance.now(); tried = true;
+    await api("/api/tune", { action: "try", core, mem });
+    for (;;) {
+      const at = (performance.now() - t0) / 1000;
+      if (stop) throw new Error(stop);
+      if (at >= seconds) break;
+      burn.pass(); passes++;
+      if (burn.lost) throw new Error("The graphics driver reset during the test, so the setting was undone.");
+      const bad = burn.wrong();
+      if (bad) throw new Error(`The card made ${fmt(bad)} calculation error${bad === 1 ? "" : "s"} after ${Math.round(at)} seconds, so the setting was undone. Try a lower offset.`);
+      if (at - beat > 2) {
+        beat = at; await api("/api/tune", { action: "beat" });
+        burn.paint(at); top = Math.max(top, latest.gpu_temp || 0); bar.style.width = 100 * at / seconds + "%";
+        say(`${Math.ceil(seconds - at)} s left \u00b7 ${fmt(latest.gpu_clock)} MHz \u00b7 ${fmt(latest.gpu_temp)}\u00b0C \u00b7 no errors in ${fmt(passes)} checks`);
+      }
+      await new Promise(r => setTimeout(r, 0));
+    }
+    last.hw.tune = (await api("/api/tune", { action: "keep" })).tune;
+    tu.note.textContent = `Passed and kept: ${fmt(passes)} checks without an error, ${fmt(top)}\u00b0C at most. Games can still find limits this test doesn't, so play for a while before going higher.`;
+  } catch (e) {
+    if (tried) await api("/api/tune", { action: "undo" }).then(r => { last.hw.tune = r.tune; }).catch(() => {}); // if this can't get through, the helper undoes it by itself
+    tu.note.textContent = e.message.replace(/\.?$/, ".");
+  }
+  document.removeEventListener("visibilitychange", hid);
+  try { burn?.end(); } catch {}
+  tu.touched = false; $("burn").close(); showTune(last.hw.tune);
+}
 
 /* ---------- Charts ---------- */
 const CHARTS = [
@@ -801,7 +972,7 @@ async function tick() {
       s.fields.forEach((f, i) => F[f] = i);
       points = points.concat(s.points).slice(-1800); latest = s.latest; last = s;
       if (latest.t) { showNow(s); drawAll(); showSensors(s.sensors); if ($("curve").open && cv.drag == null && !$("cvsvg").contains(document.activeElement)) drawCurve(); }
-      if (!pending && !busyBefore && Object.keys(s.controls).length) { buildControls(s); showControls(s.controls); if (!applying) showProfile(s.controls); }
+      if (!pending && !busyBefore && Object.keys(s.controls).length) { buildControls(s); showControls(s.controls); showTune(s.hw.tune); if (!applying) showProfile(s.controls); }
     } catch (e) { fails++; console.error(e); }
     $("offline").hidden = fails < 3;
   }

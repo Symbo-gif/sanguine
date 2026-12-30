@@ -11,7 +11,8 @@ of fans, graphics card, processor and network in one window. No account, no tele
   clocks, load, network and disk, with up to an hour of charts
 - **All sensors:** everything the hardware reports (192 on the test PC), with low, high and a filter
 - **Cooling:** a drag-to-edit curve, fixed speed or automatic mode for each fan, and a Max fans switch
-- **Graphics card:** power limit and clock cap (NVIDIA)
+- **Graphics card:** power limit, clock cap, and core and memory clock offsets with a stability test
+  that undoes a bad setting (NVIDIA)
 - **Processor:** turbo, speed cap, Windows power mode
 - **Network:** Wi-Fi, Ethernet and Bluetooth switches, plus wired card tuning (Energy-Efficient
   Ethernet, Green Ethernet, interrupt moderation, flow control, Wake on LAN)
@@ -19,6 +20,8 @@ of fans, graphics card, processor and network in one window. No account, no tele
 - Busiest processes, with a Stop button for your own
 
 ![Editing a fan curve](docs/fan-curve.jpg)
+
+![Testing a graphics card setting](docs/gpu-test.jpg)
 
 ## Install
 
@@ -56,7 +59,13 @@ replaces it.
 - Fixed speeds and curves can't go below 30%, and a curve can't slow down as it gets hotter.
 - At 95°C CPU or 87°C GPU, fans on a fixed speed or curve go to full speed until things cool by 10°C. If the CPU
   temperature can't be read, fans return to automatic.
-- GPU limits stay within the range the card itself reports. There is no overclocking or voltage control.
+- GPU power and clock limits stay within the range the card itself reports. Voltage is never changed.
+- Clock offsets are limited to -300 to +200 MHz (core) and -500 to +1000 MHz (memory). A new one is
+  only kept after a 3-minute test. If the test finds an error, crashes or freezes, it is undone.
+- If the graphics driver resets later, for example in a game, offsets go back to stock. They are never
+  applied at startup.
+- **Overclocking can still crash games, the driver or the PC, and lose unsaved work.** It may affect
+  your warranty.
 - Fixed fan speeds and GPU limits return to normal after a restart. Fan curves, CPU, power mode and
   network card settings stay.
 - Changing hardware settings is at your own risk.
@@ -67,7 +76,8 @@ replaces it.
   boards show whichever fans LibreHardwareMonitor can control.
 - The "CPU fan" and "Case fan" names on that board are inferred from how they behave.
 - Not yet tried on real hardware: turning off Ethernet or Bluetooth, the wired card tuning switches. The
-  overheating safeguard has been tested in simulation only.
+  overheating safeguard and the undo after a real driver reset have been tested in simulation only.
+- The stability test is a good first check, not proof. Some games push a card harder.
 - Ryzen package power in watts can be read but not set. Use turbo, the speed cap and power mode.
 - Some cards, including the test one, don't report GPU power draw.
 

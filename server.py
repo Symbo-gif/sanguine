@@ -24,7 +24,7 @@ import psutil
 import hardware
 import winapi
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 HERE = Path(__file__).resolve().parent
 STEP = 2             # seconds between samples
 KEEP = 3600 // STEP  # one hour of history
@@ -299,6 +299,15 @@ class Monitor:
                     return c
         raise RuntimeError("Windows accepted the change but didn't keep it")
 
+    def tune(self, body):
+        """Clock offsets: try, beat (still alive), keep, undo or stock."""
+        msg = {"op": "tune", "action": str(body["action"])}
+        if msg["action"] == "try":
+            msg.update(core=int(body["core"]), mem=int(body["mem"]))
+        self.hw = self.setter.call(**msg)
+        self.hw_at = time.monotonic()
+        return self.hw["tune"]
+
     def stop(self, pid, started):
         try:
             p = psutil.Process(pid)
@@ -319,7 +328,7 @@ class Monitor:
                 "procs": self.procs, "link": self.link, "model": self.model,
                 "cpu_name": self.cpu_name, "cores": psutil.cpu_count(logical=False),
                 "version": __version__, "helper": bool(hw), "sensors": hw.get("sensors", []),
-                "hw": {k: hw.get(k) for k in ("fans", "gpu", "adapters", "nic_name", "too_hot")}}
+                "hw": {k: hw.get(k) for k in ("fans", "gpu", "adapters", "nic_name", "too_hot", "tune")}}
 
 
 def apply_setting(name, value):
@@ -398,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if self.path == "/api/set":
                 return self.reply(200, {"controls": self.mon.set(body["name"], body["value"])})
+            if self.path == "/api/tune":
+                return self.reply(200, {"tune": self.mon.tune(body)})
             if self.path == "/api/stop":
                 self.mon.stop(int(body["pid"]), float(body["started"]))
                 return self.reply(200, {})

@@ -14,6 +14,9 @@ Helper" is running in Task Scheduler, or run `install.ps1 -WithHelper` again. Th
 **I turned off my network and can't get back online.** Sanguine works offline: turn it back on there,
 or in Settings > Network & internet > Advanced network settings.
 
+**My graphics card tuning is gone.** Offsets last until a restart, or until the graphics driver
+resets. Use "Retest last good" to bring the last one back.
+
 **A control says it was not changed.** A group policy or the PC maker's software may own that
 setting. OMEN Gaming Hub can also change the power mode.
 

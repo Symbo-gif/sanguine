@@ -10,6 +10,7 @@ Closing the window stops the server. Opening Sanguine again while it runs opens 
 | `server.py` | Sampling, settings, HTTP |
 | `hardware.py` | Talks to the helper; Bluetooth switch |
 | `helper/Cooling.cs` | Fan curves and the overheating safeguard |
+| `helper/Tuning.cs` | When a clock offset is kept or undone |
 | `helper/SanguineHelper.cs` | Administrator side: sensors, fans, GPU, network |
 | `winapi.py` | Power settings, drive temperature, performance counters |
 | `index.html` | The dashboard, with no external resources |
@@ -41,7 +42,7 @@ Turbo "on" means Aggressive, so a custom boost mode you had set is not restored.
 
 ## The helper
 
-`install-helper.ps1` compiles the two C# files with the C# compiler built into Windows, puts it in
+`install-helper.ps1` compiles the C# files with the C# compiler built into Windows, puts it in
 `C:\Program Files\Sanguine Helper` with a copy of your LibreHardwareMonitor libraries, and starts it at
 sign-in with administrator rights through the scheduled task "Sanguine Helper".
 
@@ -61,6 +62,24 @@ every second. Rising temperatures are eased in over a few seconds so short spike
 falling ones wait for a 3-degree drop, and speed then eases down by at most 2% a second. Curves are
 saved in `C:\Program Files\Sanguine Helper\curves.json` and resume at sign-in. Profiles leave fans that
 are on a curve alone; "Reset cooling and performance" returns them to automatic but keeps the curve.
+
+### Graphics card tuning
+
+Offsets shift the card's clock at each voltage, through NVIDIA's management library (NVML). To
+undervolt, combine a positive core offset with a clock cap: the card reaches the capped speed at a
+lower voltage.
+
+1. The page uses WebGL to work out a set of answers at the current setting: integer and decimal maths
+   plus scattered reads across 512 MB of video memory.
+2. It asks the helper to apply the new offset **on trial**.
+3. For 3 minutes it repeats the work, and every answer must match bit for bit.
+4. It sends the helper a sign of life every couple of seconds. After 10 seconds of silence the helper
+   goes back to the last kept setting by itself, so a frozen page or driver can't leave it applied.
+5. Only then can it be kept. The helper refuses to keep anything tested for under 50 seconds.
+
+While an offset is active the helper also watches the Windows event log for graphics driver resets
+and returns to stock if it sees one. The last setting that passed is offered again after a restart,
+but has to be retested.
 
 ## Preview in a browser
 
