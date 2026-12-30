@@ -7,7 +7,7 @@ import threading
 PIPE = r"\\.\pipe\sanguine-helper"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # The settings the helper owns; everything else is applied without administrator rights.
-PREFIXES = ("fan:", "nic:", "adapter:")
+PREFIXES = ("fan:", "curve:", "nic:", "adapter:")
 NAMES = ("fan_max", "gpu_power", "gpu_clock")
 
 
@@ -50,7 +50,8 @@ def controls(hw):
     c = {"fan_max": hw["fan_max"], "gpu_power": hw["gpu"].get("power"),
          "gpu_clock": hw["gpu"].get("clock_cap")}
     for f in hw["fans"]:
-        c["fan:" + f["id"]] = "auto" if f["manual"] is None else f["manual"]
+        c["fan:" + f["id"]] = f["manual"] if f["mode"] == "manual" else f["mode"]
+        c["curve:" + f["id"]] = f["curve"]
     for a in hw["adapters"]:
         c["adapter:" + a["name"]] = a["enabled"]
     for key, on in hw["nic"].items():

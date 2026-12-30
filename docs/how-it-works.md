@@ -9,6 +9,7 @@ Closing the window stops the server. Opening Sanguine again while it runs opens 
 | `app.py` | Window and lifetime |
 | `server.py` | Sampling, settings, HTTP |
 | `hardware.py` | Talks to the helper; Bluetooth switch |
+| `helper/Cooling.cs` | Fan curves and the overheating safeguard |
 | `helper/SanguineHelper.cs` | Administrator side: sensors, fans, GPU, network |
 | `winapi.py` | Power settings, drive temperature, performance counters |
 | `index.html` | The dashboard, with no external resources |
@@ -40,7 +41,7 @@ Turbo "on" means Aggressive, so a custom boost mode you had set is not restored.
 
 ## The helper
 
-`install-helper.ps1` compiles `SanguineHelper.cs` with the C# compiler built into Windows, puts it in
+`install-helper.ps1` compiles the two C# files with the C# compiler built into Windows, puts it in
 `C:\Program Files\Sanguine Helper` with a copy of your LibreHardwareMonitor libraries, and starts it at
 sign-in with administrator rights through the scheduled task "Sanguine Helper".
 
@@ -52,6 +53,14 @@ sign-in with administrator rights through the scheduled task "Sanguine Helper".
   `Set-NetAdapterAdvancedProperty`.
 
 Settings hold when the dashboard window is closed.
+
+### Fan curves
+
+A curve has 2 to 8 points and follows the CPU, the GPU or the hotter of the two. The helper checks it
+every second. Rising temperatures are eased in over a few seconds so short spikes don't rev the fan;
+falling ones wait for a 3-degree drop, and speed then eases down by at most 2% a second. Curves are
+saved in `C:\Program Files\Sanguine Helper\curves.json` and resume at sign-in. Profiles leave fans that
+are on a curve alone; "Reset cooling and performance" returns them to automatic but keeps the curve.
 
 ## Preview in a browser
 

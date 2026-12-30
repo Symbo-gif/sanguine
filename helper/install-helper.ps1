@@ -43,7 +43,7 @@ try {
     $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     $built = & $csc -nologo -target:winexe -platform:x64 -optimize+ "-out:$dir\SanguineHelper.exe" `
         "-r:$dir\LibreHardwareMonitorLib.dll" -r:System.Management.dll -r:System.Web.Extensions.dll `
-        -r:System.Core.dll "$PSScriptRoot\SanguineHelper.cs"
+        -r:System.Core.dll "$PSScriptRoot\SanguineHelper.cs" "$PSScriptRoot\Cooling.cs"
     if ($LASTEXITCODE) { throw "Compile failed: $built" }
 
     # LibreHardwareMonitor's web server lets any web page change fan speeds. The helper

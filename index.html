@@ -125,6 +125,14 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 26px; background: var
 .profiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .fanline { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .fanline input { margin: 0; }
+.fanline .btn, #curve .seg button { flex: none; }
+#curve { width: min(760px, calc(100vw - 32px)); }
+#curve .plot { height: 340px; margin: 14px 0 8px; }
+#curve .plot svg { touch-action: none; cursor: crosshair; }
+#curve circle.pt { cursor: grab; }
+#curve circle.pt:focus-visible { outline: none; stroke: #fff; stroke-width: 4; }
+#curve .line { flex-wrap: wrap; justify-content: space-between; margin-bottom: 8px; }
+#curve p { margin: 6px 0 12px; }
 .note { background: var(--raised); border-left: 3px solid var(--warn); padding: 12px 14px; margin-bottom: 10px; font-size: 14px; }
 .sensors { padding-bottom: 56px; }
 .sensors input[type=search] { background: var(--raised); border: 1px solid var(--axis); border-radius: 3px; padding: 7px 12px; width: min(260px, 100%); }
@@ -192,6 +200,14 @@ dialog div { display: flex; justify-content: flex-end; gap: 8px; }
     <p class="muted" style="margin-bottom:14px">Everything the hardware reports, with the lowest and highest since the helper started. Names come from the chips: "Voltage #1" and similar are channels the board maker left unlabelled and may need scaling, so watch how they change rather than the exact figure.</p>
     <div class="sgrid" id="sgrid"></div>
   </section>
+<dialog id="curve" aria-labelledby="cvt"><h2 id="cvt"></h2>
+  <p>Drag a point to move it. Click empty space to add one, double-click a point to remove it. With the keyboard: Tab to a point, arrow keys to move it, Delete to remove it.</p>
+  <div class="line"><span class="muted">Follows</span><span class="seg" id="cvsrc" role="group" aria-label="Temperature to follow"></span></div>
+  <div class="line"><span class="muted">Start from</span><span class="seg" id="cvpre" role="group" aria-label="Preset"></span></div>
+  <div class="plot"><svg id="cvsvg" role="group" aria-label="Fan curve"></svg></div>
+  <p class="num" id="cvnow" aria-live="off"></p><p class="err" id="cverr" role="alert"></p>
+  <div><button class="btn" id="cvno">Cancel</button><button class="btn primary" id="cvok">Use this curve</button></div>
+</dialog>
 <dialog id="ask"><h2 id="askt"></h2><p id="askb"></p><div><button class="btn" id="askn">Cancel</button><button class="btn primary" id="asky"></button></div></dialog>
 
 <script>
@@ -271,7 +287,7 @@ function groups(s) {
   return out;
 }
 // What each profile sets. Fan speeds apply to every fan.
-function profile(name) {
+function profile(name, everything) {
   const g = (last.hw && last.hw.gpu) || {}, lo = g.power_min, top = g.power_max, std = g.power_default;
   const p = {
     balanced: { fan: "auto", turbo: true, cpu_cap: 100, power_mode: "balanced", gpu_power: std, gpu_clock: 0 },
@@ -279,7 +295,7 @@ function profile(name) {
     cool: { fan: 70, turbo: false, cpu_cap: 100, power_mode: "balanced", gpu_power: lo, gpu_clock: 0 },
     performance: { fan: 65, turbo: true, cpu_cap: 100, power_mode: "performance", gpu_power: top, gpu_clock: 0 },
   }[name], list = [["fan_max", false]];
-  for (const id in rows) if (id.startsWith("fan:")) list.push([id, p.fan]);
+  for (const id in rows) if (id.startsWith("fan:") && (everything || (last.controls || {})[id] !== "curve")) list.push([id, p.fan]);
   for (const k of ["power_mode", "turbo", "cpu_cap", "gpu_power", "gpu_clock"]) list.push([k, p[k]]);
   return list.filter(([id, v]) => rows[id] && v != null);
 }
@@ -292,13 +308,13 @@ let pending = 0;
 function buildControls(s) {
   // Rebuild only when the hardware list changes, never under the user's hands.
   const list = groups(s), key = JSON.stringify(list.map(g => [g[0], g[1].map(c => [c.id, c.min, c.max])]));
-  if (key === built || pending || applying || $("ask").open) return;
+  if (key === built || pending || applying || $("ask").open || $("curve").open) return;
   built = key;
   for (const id in rows) delete rows[id];
   $("controls").replaceChildren();
   if (!s.helper) $("controls").append(el("div", { className: "note" }, "Fan, graphics card and network controls, CPU temperature and voltages need the Sanguine helper. Run helper\\install-helper.ps1 as administrator."));
   profBtns = PROFILES.map(([id, t]) => el("button", { className: "btn", type: "button", onclick: () => useProfile(id) }, t));
-  $("controls").append(el("section", { className: "card group" }, el("h3", {}, "Profiles"), el("div", { className: "profiles" }, ...profBtns)));
+  $("controls").append(el("section", { className: "card group" }, el("h3", {}, "Profiles"), el("div", { className: "hint muted", style: "font-size:13.5px" }, "Fans on a curve stay on it."), el("div", { className: "profiles" }, ...profBtns)));
   for (const [title, items, about] of list) {
     const g = el("section", { className: "card group" }, el("h3", {}, title), about && el("div", { className: "hint muted", style: "font-size:13.5px" }, about));
     for (const c of items) {
@@ -324,8 +340,9 @@ function buildControls(s) {
         r.input = el("input", { type: "range", min: c.min, max: c.max, step: c.step, "aria-labelledby": "l-" + c.id });
         r.input.oninput = () => { r.drag = true; r.out.textContent = r.input.value + "%"; fillTo(r.input); };
         r.input.onchange = () => { r.drag = false; change(c.id, +r.input.value); };
-        r.btns = [r.input, r.auto];
-        line.append(r.out); row.append(el("div", { className: "fanline" }, r.auto, r.input));
+        r.curve = el("button", { type: "button", className: "btn small", "aria-label": c.label + " curve", onclick: () => editCurve(c) }, "Curve");
+        r.btns = [r.input, r.auto, r.curve];
+        line.append(r.out); row.append(el("div", { className: "fanline" }, r.auto, r.curve, r.input));
       } else {
         r.out = el("b", { className: "num" });
         r.input = el("input", { type: "range", min: c.min, max: c.max, step: c.step, "aria-labelledby": "l-" + c.id });
@@ -346,17 +363,19 @@ function showControls(s) {
     else if (r.c.type === "seg") r.btns.forEach((b, i) => { b.setAttribute("aria-pressed", r.c.opts[i][0] === v); b.disabled = na; });
     else if (r.c.type === "fan") {
       const fan = ((last.hw || {}).fans || []).find(f => "fan:" + f.id === id) || {}, forced = s.fan_max || (last.hw || {}).too_hot;
-      r.auto.setAttribute("aria-pressed", v === "auto"); r.auto.disabled = r.input.disabled = na || !!s.fan_max;
-      if (!r.drag) { r.input.value = forced ? 100 : v === "auto" ? Math.round(fan.duty || 0) : v ?? 0; fillTo(r.input); r.out.textContent = r.input.value === "" || na ? "\u2013" : (forced ? 100 : v === "auto" ? Math.round(fan.duty || 0) : v) + "%"; }
+      const live = v === "auto" || v === "curve" ? Math.round(fan.duty || 0) : v;
+      r.auto.setAttribute("aria-pressed", v === "auto"); r.curve.setAttribute("aria-pressed", v === "curve");
+      r.auto.disabled = r.curve.disabled = r.input.disabled = na || !!s.fan_max;
+      if (!r.drag) { r.input.value = forced && v !== "auto" ? 100 : live ?? 0; fillTo(r.input); r.out.textContent = na ? "\u2013" : (forced && v !== "auto" ? 100 : live) + "%"; }
     }
     else if (r.c.none && !r.drag) { r.input.value = v || r.c.max; fillTo(r.input); r.input.disabled = na; r.out.textContent = na ? "\u2013" : v ? v + r.c.unit : r.c.none; }
     else if (!r.drag) { r.input.value = v ?? r.c.max; fillTo(r.input); r.input.disabled = na; r.out.textContent = na ? "–" : v + r.c.unit; }
   }
 }
-async function useProfile(name) {
+async function useProfile(name, everything) {
   if (applying) return;
   applying = true; profBtns.forEach(b => b.disabled = true);
-  for (const [id, v] of profile(name)) await change(id, v);
+  for (const [id, v] of profile(name, everything)) await change(id, v);
   applying = false; profBtns.forEach(b => b.disabled = false);
 }
 function showProfile(s) {
@@ -375,8 +394,96 @@ async function change(id, value) {
   if (s) showControls(s);
 }
 $("reset").onclick = async () => {
-  if (!await ask("Reset cooling and performance?", "Returns every fan to automatic, turns turbo on, removes the CPU and GPU caps and selects the Balanced power mode. Network settings stay as they are.", "Reset")) return;
-  useProfile("balanced");
+  if (!await ask("Reset cooling and performance?", "Returns every fan to automatic (curves are kept, switched off), turns turbo on, removes the CPU and GPU caps and selects the Balanced power mode. Network settings stay as they are.", "Reset")) return;
+  useProfile("balanced", true);
+};
+
+/* ---------- Fan curves ---------- */
+const SOURCES = [["cpu", "CPU"], ["gpu", "GPU"], ["hotter", "Hotter of the two"]];
+const PRESETS = [
+  ["Quiet", [[45, 30], [65, 40], [78, 65], [88, 100]]],
+  ["Balanced", [[40, 32], [60, 45], [75, 70], [85, 100]]],
+  ["Cool", [[35, 45], [50, 60], [65, 80], [78, 100]]],
+];
+const CV = { t0: 20, t1: 100, s0: 30, s1: 100 };
+let cv = null;
+function editCurve(c) {
+  const id = c.id.slice(4), saved = last.controls["curve:" + id], gpu = id.startsWith("/gpu");
+  cv = { id, name: c.label, source: saved ? saved.source : gpu ? "gpu" : /case|fan #[2-9]/i.test(c.label) ? "hotter" : "cpu",
+    pts: (saved ? saved.points : PRESETS[1][1]).map(p => [...p]), drag: null };
+  $("cvt").textContent = c.label + " curve"; $("cverr").textContent = "";
+  $("cvsrc").replaceChildren(...SOURCES.map(([v, t]) => el("button", { type: "button", onclick: () => { cv.source = v; drawCurve(); } }, t)));
+  $("cvpre").replaceChildren(...PRESETS.map(([t, p]) => el("button", { type: "button", onclick: () => { cv.pts = p.map(q => [...q]); drawCurve(); } }, t)));
+  $("curve").showModal(); drawCurve();
+}
+const sourceTemp = () => { const { cpu_temp: a, gpu_temp: b } = latest; return cv.source === "cpu" ? a : cv.source === "gpu" ? b : a == null ? b : b == null ? a : Math.max(a, b); };
+function curveAt(p, t) {
+  if (t <= p[0][0]) return p[0][1];
+  for (let i = 1; i < p.length; i++) if (t <= p[i][0]) return p[i - 1][1] + (p[i][1] - p[i - 1][1]) * (t - p[i - 1][0]) / (p[i][0] - p[i - 1][0]);
+  return p.at(-1)[1];
+}
+// A point may not pass its neighbours, and speed may not fall as temperature rises.
+function movePoint(i, t, s) {
+  const p = cv.pts, a = p[i - 1], b = p[i + 1], lim = (v, lo, hi) => Math.round(Math.min(hi, Math.max(lo, v)));
+  p[i] = [lim(t, a ? a[0] + 1 : CV.t0, b ? b[0] - 1 : CV.t1), lim(s, a ? a[1] : CV.s0, b ? b[1] : CV.s1)];
+}
+function removePoint(i) { if (cv.pts.length > 2) { cv.pts.splice(i, 1); drawCurve(); } }
+function drawCurve(focus) {
+  const svg = $("cvsvg"), W = svg.clientWidth || 700, H = svg.clientHeight || 340, L = 46, R = 14, T = 12, B = 26, p = cv.pts;
+  const x = t => L + (t - CV.t0) / (CV.t1 - CV.t0) * (W - L - R), y = s => T + (CV.s1 - s) / (CV.s1 - CV.s0) * (H - T - B);
+  cv.inv = e => { const r = svg.getBoundingClientRect(); return [CV.t0 + (e.clientX - r.left - L) / (W - L - R) * (CV.t1 - CV.t0), CV.s1 - (e.clientY - r.top - T) / (H - T - B) * (CV.s1 - CV.s0)]; };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const kids = [];
+  for (let s = 40; s <= 100; s += 20) kids.push(sv("line", { x1: L, x2: W - R, y1: y(s), y2: y(s), stroke: "var(--line)" }), sv("text", { x: L - 6, y: y(s) + 4, "text-anchor": "end" }, s + "%"));
+  for (let t = 20; t <= 100; t += 10) kids.push(sv("text", { x: x(t), y: H - 6, "text-anchor": "middle" }, t + "\u00b0"));
+  kids.push(sv("line", { x1: L, x2: W - R, y1: y(CV.s0), y2: y(CV.s0), stroke: "var(--axis)" }));
+  const path = `M${x(CV.t0)} ${y(p[0][1])}` + p.map(q => `L${x(q[0])} ${y(q[1])}`).join("") + `L${x(CV.t1)} ${y(p.at(-1)[1])}`;
+  kids.push(sv("path", { d: `${path}L${x(CV.t1)} ${y(CV.s0)}L${x(CV.t0)} ${y(CV.s0)}Z`, fill: "var(--cpu)", opacity: .12 }), sv("path", { d: path, fill: "none", stroke: "var(--cpu)", "stroke-width": 2.5, "stroke-linejoin": "round" }));
+  const now = sourceTemp();
+  if (now != null) {
+    const X = x(Math.min(CV.t1, Math.max(CV.t0, now)));
+    kids.push(sv("line", { x1: X, x2: X, y1: T, y2: H - B, stroke: "var(--ink)", "stroke-dasharray": "4 4", opacity: .7 }), sv("circle", { cx: X, cy: y(curveAt(p, now)), r: 5, fill: "var(--ink)" }));
+  }
+  p.forEach((q, i) => {
+    const c = sv("circle", { class: "pt", cx: x(q[0]), cy: y(q[1]), r: 9, fill: "var(--blood-hi)", stroke: "var(--ink)", "stroke-width": 2, tabindex: 0, role: "slider",
+      "aria-label": `Point ${i + 1}`, "aria-valuemin": CV.s0, "aria-valuemax": CV.s1, "aria-valuenow": q[1], "aria-valuetext": `${q[1]}% at ${q[0]}\u00b0C` });
+    c.onkeydown = e => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+      if (d) { e.preventDefault(); movePoint(i, q[0] + d[0], q[1] + d[1]); drawCurve(i); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removePoint(i); }
+    };
+    kids.push(c);
+    if (cv.drag === i || focus === i) kids.push(sv("text", { x: Math.min(W - 60, x(q[0]) + 14), y: Math.max(T + 12, y(q[1]) - 12) }, `${q[0]}\u00b0, ${q[1]}%`));
+  });
+  svg.replaceChildren(...kids);
+  if (focus != null) svg.querySelectorAll(".pt")[focus].focus();
+  [...$("cvsrc").children].forEach((b, i) => b.setAttribute("aria-pressed", SOURCES[i][0] === cv.source));
+  [...$("cvpre").children].forEach((b, i) => b.setAttribute("aria-pressed", JSON.stringify(PRESETS[i][1]) === JSON.stringify(p)));
+  $("cvnow").textContent = now == null ? "That temperature can't be read right now." : `Now ${fmt(now)}\u00b0C, which gives ${fmt(curveAt(p, now))}%.`;
+}
+$("cvsvg").onpointerdown = e => {
+  let i = [...$("cvsvg").querySelectorAll(".pt")].indexOf(e.target);
+  if (i < 0) {
+    if (cv.pts.length >= 8) return;
+    const [t, s] = cv.inv(e);
+    if (t <= CV.t0 || t >= CV.t1 || cv.pts.some(p => Math.abs(p[0] - t) < 2)) return;
+    i = cv.pts.filter(p => p[0] < t).length;
+    cv.pts.splice(i, 0, [Math.round(t), s]); movePoint(i, t, s);
+    cv.tap = null;
+  } else { // the graph is redrawn between clicks, so the browser's own double-click never fires
+    const tap = cv.tap; cv.tap = { i, at: Date.now() };
+    if (tap && tap.i === i && Date.now() - tap.at < 450) { cv.tap = null; return removePoint(i); }
+  }
+  cv.drag = i; $("cvsvg").setPointerCapture(e.pointerId); drawCurve();
+};
+$("cvsvg").onpointermove = e => { if (cv && cv.drag != null) { movePoint(cv.drag, ...cv.inv(e)); drawCurve(); } };
+$("cvsvg").onpointerup = $("cvsvg").onpointercancel = () => { if (cv) { cv.drag = null; drawCurve(); } };
+$("cvno").onclick = () => $("curve").close();
+$("cvok").onclick = async () => {
+  $("cvok").disabled = true; $("cverr").textContent = "";
+  try { const r = await api("/api/set", { name: "curve:" + cv.id, value: { source: cv.source, points: cv.pts } }); $("curve").close(); last.controls = r.controls; showControls(r.controls); }
+  catch (e) { $("cverr").textContent = "Not saved: " + e.message + "."; }
+  $("cvok").disabled = false;
 };
 
 /* ---------- Charts ---------- */
@@ -693,7 +800,7 @@ async function tick() {
       fails = 0;
       s.fields.forEach((f, i) => F[f] = i);
       points = points.concat(s.points).slice(-1800); latest = s.latest; last = s;
-      if (latest.t) { showNow(s); drawAll(); showSensors(s.sensors); }
+      if (latest.t) { showNow(s); drawAll(); showSensors(s.sensors); if ($("curve").open && cv.drag == null && !$("cvsvg").contains(document.activeElement)) drawCurve(); }
       if (!pending && !busyBefore && Object.keys(s.controls).length) { buildControls(s); showControls(s.controls); if (!applying) showProfile(s.controls); }
     } catch (e) { fails++; console.error(e); }
     $("offline").hidden = fails < 3;

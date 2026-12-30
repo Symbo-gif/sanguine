@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 - 2026-12-30
+
+- Fan curves: drag points on a graph, follow CPU, GPU or the hotter one, start from a preset
+- Curves run in the helper, so they work with the window closed and resume at sign-in
+- Simulated tests for curves and the overheating safeguard
+
+Update with `install.ps1 -WithHelper`; the helper has changed.
+
 ## 2.0.0 - 2026-12-30
 
 - Administrator helper with every sensor, including voltages

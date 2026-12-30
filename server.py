@@ -24,7 +24,7 @@ import psutil
 import hardware
 import winapi
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 HERE = Path(__file__).resolve().parent
 STEP = 2             # seconds between samples
 KEEP = 3600 // STEP  # one hour of history

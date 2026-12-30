@@ -25,8 +25,10 @@ class Parsing(unittest.TestCase):
 class Hardware(unittest.TestCase):
     HW = {"fan_max": False, "gpu": {"power": 115, "clock_cap": 0}, "nic": {"*EEE": False},
           "adapters": [{"name": "Wi-Fi", "enabled": True}],
-          "fans": [{"id": "/lpc/x/0/control/0", "name": "CPU fan", "manual": None},
-                   {"id": "/gpu-nvidia/0/control/1", "name": "GPU fan", "manual": 70}],
+          "fans": [{"id": "/lpc/x/0/control/0", "name": "CPU fan", "manual": None,
+                    "mode": "curve", "curve": {"source": "cpu", "points": [[40, 30], [80, 100]]}},
+                   {"id": "/gpu-nvidia/0/control/1", "name": "GPU fan", "manual": 70,
+                    "mode": "manual", "curve": None}],
           "sensors": [
               ["CPU", "/amdcpu/0/temperature/2", "Temperature", "Core (Tctl/Tdie)", 51.5, 40, 60],
               ["CPU", "/amdcpu/0/power/0", "Power", "Package", 33.0, 10, 80],
@@ -47,7 +49,8 @@ class Hardware(unittest.TestCase):
 
     def test_controls_are_all_routed_to_the_helper(self):
         c = hardware.controls(self.HW)
-        self.assertEqual(c["fan:/lpc/x/0/control/0"], "auto")
+        self.assertEqual(c["fan:/lpc/x/0/control/0"], "curve")
+        self.assertEqual(c["curve:/lpc/x/0/control/0"]["source"], "cpu")
         self.assertEqual(c["fan:/gpu-nvidia/0/control/1"], 70)
         self.assertTrue(all(hardware.owns(name) for name in c))
         self.assertFalse(hardware.owns("turbo") or hardware.owns("bluetooth"))

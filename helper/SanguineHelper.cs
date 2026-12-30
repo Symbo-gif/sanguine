@@ -18,13 +18,11 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using LibreHardwareMonitor.Hardware;
 
-class Refused : Exception { public Refused(string m) : base(m) { } }
-
 class Fan
 {
     public ISensor Sensor;
     public string Id, Name;
-    public int? Manual;     // null = automatic
+    public FanPlan Plan = new FanPlan();
     public bool Held;       // we are currently driving it
     public bool Nudge;
 }
@@ -32,15 +30,11 @@ class Fan
 static class Program
 {
     const string PipeName = "sanguine-helper";
-    const int MinFan = 30;               // never let a manual setting stop a fan
-    const float CpuHot = 95, GpuHot = 87, CoolBy = 10;
-
     static readonly object Gate = new object();
     static readonly string Sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
     static Computer computer;
     static List<Fan> fans = new List<Fan>();
-    static bool fanMax, tooHot;
-    static int blind;                    // seconds without a CPU temperature
+    static readonly Guard guard = new Guard();
     static List<object[]> sensors = new List<object[]>();
     static Dictionary<string, object> gpu = new Dictionary<string, object>();
     static List<Dictionary<string, object>> adapters = new List<Dictionary<string, object>>();
@@ -67,6 +61,7 @@ static class Program
             AppDomain.CurrentDomain.ProcessExit += delegate { Release(); };
             UpdateSensors();
             FindFans();
+            Quietly(LoadCurves);
             Quietly(ReadGpu);
             Quietly(delegate { GpuClock(0); });   // start from a known state
             Quietly(ReadNetwork);
@@ -159,15 +154,10 @@ static class Program
         lock (Gate)
         {
             float? cpu = Hottest("/amdcpu") ?? Hottest("/intelcpu"), g = Hottest("/gpu");
-            blind = cpu == null ? blind + 1 : 0;
-            if (cpu >= CpuHot || g >= GpuHot) tooHot = true;
-            else if (tooHot && !(cpu > CpuHot - CoolBy) && !(g > GpuHot - CoolBy)) tooHot = false;
-
+            guard.Look(cpu, g);
             foreach (Fan f in fans)
             {
-                int? want = fanMax ? 100 : f.Manual;
-                if (want != null && tooHot) want = 100;
-                if (blind > 15) want = null;      // can't see the temperature: hand back
+                int? want = guard.Apply(f.Plan.Step(cpu, g));
                 if (want == null)
                 {
                     if (f.Held) { f.Sensor.Control.SetDefault(); f.Held = false; }
@@ -180,6 +170,37 @@ static class Program
                 f.Held = true;
             }
         }
+    }
+
+    // Curves outlive a restart. The file sits beside the program, where only
+    // administrators can write, and is checked like any other request.
+    static readonly string CurveFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "curves.json");
+
+    static void SaveCurves()
+    {
+        var all = fans.Where(f => f.Plan.Curve != null).ToDictionary(f => f.Id, f => (object)new Dictionary<string, object> {
+            { "curve", f.Plan.Curve.Plain() }, { "on", f.Plan.OnCurve } });
+        File.WriteAllText(CurveFile, new JavaScriptSerializer().Serialize(all));
+    }
+
+    static void LoadCurves()
+    {
+        if (!File.Exists(CurveFile)) return;
+        var all = new JavaScriptSerializer().Deserialize<Dictionary<string, Dictionary<string, object>>>(File.ReadAllText(CurveFile));
+        foreach (Fan f in fans)
+        {
+            Dictionary<string, object> saved;
+            if (!all.TryGetValue(f.Id, out saved)) continue;
+            f.Plan.Curve = Curve.Parse(saved["curve"]);
+            f.Plan.Use(null, true.Equals(saved["on"]));
+        }
+    }
+
+    static Fan FanById(string id)
+    {
+        Fan f = fans.FirstOrDefault(x => x.Id == id);
+        if (f == null) throw new Refused("Unknown fan");
+        return f;
     }
 
     static void Release()
@@ -300,13 +321,20 @@ static class Program
 
     static void Set(string name, object value)
     {
-        if (name == "fan_max") { bool on = Flag(value); lock (Gate) fanMax = on; DriveFans(); }
+        if (name == "fan_max") { bool on = Flag(value); lock (Gate) guard.Max = on; DriveFans(); }
         else if (name.StartsWith("fan:"))
         {
-            Fan f = fans.FirstOrDefault(x => x.Id == name.Substring(4));
-            if (f == null) throw new Refused("Unknown fan");
-            int? speed = value as string == "auto" ? (int?)null : Whole(value, MinFan, 100);
-            lock (Gate) f.Manual = speed;
+            Fan f = FanById(name.Substring(4));
+            string word = value as string;
+            if (word == "curve" && f.Plan.Curve == null) throw new Refused("Set up a curve for this fan first");
+            int? speed = word == "auto" || word == "curve" ? (int?)null : Whole(value, Curve.MinFan, 100);
+            lock (Gate) { f.Plan.Use(speed, word == "curve"); SaveCurves(); }
+            DriveFans();
+        }
+        else if (name.StartsWith("curve:"))
+        {
+            Fan f = FanById(name.Substring(6)); Curve c = Curve.Parse(value);
+            lock (Gate) { f.Plan.Curve = c; f.Plan.Use(null, true); SaveCurves(); }
             DriveFans();
         }
         else if (name == "gpu_power")
@@ -340,10 +368,11 @@ static class Program
     static object State()
     {
         lock (Gate) return new Dictionary<string, object> {
-            { "sensors", sensors }, { "fan_max", fanMax }, { "too_hot", tooHot }, { "gpu", gpu },
+            { "sensors", sensors }, { "fan_max", guard.Max }, { "too_hot", guard.TooHot }, { "gpu", gpu },
             { "adapters", adapters }, { "nic", nic }, { "nic_name", nicName },
             { "fans", fans.Select(f => new Dictionary<string, object> {
-                { "id", f.Id }, { "name", f.Name }, { "manual", f.Manual }, { "duty", Num(f.Sensor.Value) } }).ToList() } };
+                { "id", f.Id }, { "name", f.Name }, { "mode", f.Plan.Mode }, { "manual", f.Plan.Manual },
+                { "curve", f.Plan.Curve == null ? null : f.Plan.Curve.Plain() }, { "duty", Num(f.Sensor.Value) } }).ToList() } };
     }
 
     static void Serve()

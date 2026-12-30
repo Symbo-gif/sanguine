@@ -10,6 +10,10 @@ python -m pip install -r requirements.txt
 python -m unittest discover tests
 ```
 
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\run-cooling-tests.ps1
+```
+
 - Keep it small: standard library plus psutil, no build step.
 - The dashboard must work without administrator rights. Anything that needs them goes in the helper,
   with a fixed name and a checked value.

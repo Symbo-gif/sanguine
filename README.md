@@ -10,13 +10,15 @@ of fans, graphics card, processor and network in one window. No account, no tele
 - **Vitals:** CPU, GPU, hot spot, SSD and memory temperatures, fan speeds, CPU power, voltages,
   clocks, load, network and disk, with up to an hour of charts
 - **All sensors:** everything the hardware reports (192 on the test PC), with low, high and a filter
-- **Cooling:** a speed for each fan, automatic mode, and a Max fans switch
+- **Cooling:** a drag-to-edit curve, fixed speed or automatic mode for each fan, and a Max fans switch
 - **Graphics card:** power limit and clock cap (NVIDIA)
 - **Processor:** turbo, speed cap, Windows power mode
 - **Network:** Wi-Fi, Ethernet and Bluetooth switches, plus wired card tuning (Energy-Efficient
   Ethernet, Green Ethernet, interrupt moderation, flow control, Wake on LAN)
 - **Profiles:** Quiet, Balanced, Cool and Performance in one click
 - Busiest processes, with a Stop button for your own
+
+![Editing a fan curve](docs/fan-curve.jpg)
 
 ## Install
 
@@ -51,12 +53,12 @@ replaces it.
 
 ## Safety
 
-- Manual fan speeds can't go below 30%.
-- At 95°C CPU or 87°C GPU, manually set fans go to full speed until things cool by 10°C. If the CPU
+- Fixed speeds and curves can't go below 30%, and a curve can't slow down as it gets hotter.
+- At 95°C CPU or 87°C GPU, fans on a fixed speed or curve go to full speed until things cool by 10°C. If the CPU
   temperature can't be read, fans return to automatic.
 - GPU limits stay within the range the card itself reports. There is no overclocking or voltage control.
-- GPU, fan and helper settings return to normal after a restart. CPU, power mode and network card
-  settings stay.
+- Fixed fan speeds and GPU limits return to normal after a restart. Fan curves, CPU, power mode and
+  network card settings stay.
 - Changing hardware settings is at your own risk.
 
 ## Limits
@@ -64,8 +66,8 @@ replaces it.
 - Tested on one machine: an HP OMEN 16L (board 8D31, Ryzen 7 8700F, RTX 4060), Windows 11. Other
   boards show whichever fans LibreHardwareMonitor can control.
 - The "CPU fan" and "Case fan" names on that board are inferred from how they behave.
-- Not yet tried on real hardware: turning off Ethernet or Bluetooth, the wired card tuning switches,
-  and the overheating safeguard.
+- Not yet tried on real hardware: turning off Ethernet or Bluetooth, the wired card tuning switches. The
+  overheating safeguard has been tested in simulation only.
 - Ryzen package power in watts can be read but not set. Use turbo, the speed cap and power mode.
 - Some cards, including the test one, don't report GPU power draw.
 
